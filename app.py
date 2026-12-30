@@ -225,4 +225,84 @@ if st.session_state.dogrulandi and st.session_state.veri_cache:
                 browser = p.chromium.launch(**launch_kwargs)
                 context = browser.new_context(accept_downloads=True)
                 page = context.new_page()
-                page.goto("
+                gib_url = "https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama"
+                page.goto(gib_url)
+                page.wait_for_load_state("networkidle")
+
+                durum.info("🔄 1. Sorgu: 1.000,00 TL referans oran alınıyor...")
+                ref_miktar = 1000.0
+                ref_zam = gib_tek_sorgu(page, tmp_dir, ref_miktar, vade, odeme)
+                ref_toplam = ref_miktar + ref_zam
+
+                if ref_toplam <= 0:
+                    browser.close()
+                    st.error("❌ GİB'den geçerli sonuç alınamadı.")
+                    st.stop()
+
+                tahmin = math.floor(((hedef_toplam * ref_miktar) / ref_toplam) * 100) / 100
+                alt_sinir = hedef_toplam - max_eksik_val
+                en_iyi = None
+                sorgu_sayisi = 1
+
+                for _ in range(6):
+                    sorgu_sayisi += 1
+                    durum.info(f"🔄 {sorgu_sayisi}. Sorgu: {tahmin:.2f} TL test ediliyor...")
+                    zam = gib_tek_sorgu(page, tmp_dir, tahmin, vade, odeme)
+                    toplam = round(tahmin + zam, 2)
+
+                    if toplam <= hedef_toplam and (en_iyi is None or toplam > en_iyi["toplam"]):
+                        en_iyi = {"miktar": tahmin, "zam": zam, "toplam": toplam}
+
+                    if alt_sinir <= toplam <= hedef_toplam:
+                        en_iyi = {"miktar": tahmin, "zam": zam, "toplam": toplam}
+                        break
+
+                    fark = hedef_toplam - toplam
+                    duzeltme = (fark / ref_toplam) * ref_miktar
+                    if abs(duzeltme) < 0.01:
+                        duzeltme = -0.01 if toplam > hedef_toplam else 0.01
+                    tahmin = max(0.0, round(tahmin + duzeltme, 2))
+
+                browser.close()
+
+            durum.empty()
+            if en_iyi:
+                st.session_state.sonuc_cache = {
+                    **en_iyi,
+                    "hedef_toplam": hedef_toplam,
+                    "sorgu_sayisi": sorgu_sayisi,
+                }
+            else:
+                st.warning("⚠️ Uygun anapara bulunamadı.")
+        except Exception as e:
+            st.error(f"❌ Hata: {e}")
+
+# ─── SONUÇ ────────────────────────────────────────────────────────────────────
+if st.session_state.sonuc_cache:
+    s = st.session_state.sonuc_cache
+    fark_tl = round(s["hedef_toplam"] - s["toplam"], 2)
+    anapara_str = f"{s['miktar']:.2f}".replace(".", ",")
+
+    st.markdown("---")
+    st.success(f"✅ Tamamlandı ({s['sorgu_sayisi']} GİB sorgusu)")
+    st.metric("Bulunan Anapara", f"{anapara_str} TL")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Gecikme Zammı", f"{s['zam']:.2f}".replace(".", ",") + " TL")
+    c2.metric("Toplam", f"{s['toplam']:.2f}".replace(".", ",") + " TL")
+    c3.metric("Eksik Fark", f"{fark_tl:.2f}".replace(".", ",") + " TL")
+
+    st.components.v1.html(
+        f"""
+        <button onclick="
+            navigator.clipboard.writeText('{anapara_str}').then(function() {{
+                this.innerText = '\\u2705 Kopyalandı!';
+                setTimeout(() => this.innerText = '\\U0001f4cb Anaparayı Kopyala', 2000);
+            }}.bind(this));
+        " style="
+            padding:8px 18px; font-size:14px; cursor:pointer;
+            border:1px solid #ccc; border-radius:6px;
+            background:#f0f2f6; color:#333;
+        ">\\U0001f4cb Anaparayı Kopyala</button>
+        """,
+        height=48,
+    )
