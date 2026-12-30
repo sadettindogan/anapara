@@ -362,17 +362,17 @@ if st.session_state.sonuc_cache:
         f"""
         <button onclick="
             navigator.clipboard.writeText(`{kopya_js}`).then(function() {{
-                this.innerText = '\\u2705 Kopyalandı!';
-                setTimeout(() => this.innerText = '\\U0001f4cb Sonucu Kopyala', 2000);
+                this.innerText = 'Kopyalandı!';
+                setTimeout(() => this.innerText = 'Sonucu Kopyala', 2000);
             }}.bind(this)).catch(function() {{
-                this.innerText = '\\u274c Kopyalanamadı';
-                setTimeout(() => this.innerText = '\\U0001f4cb Sonucu Kopyala', 2000);
+                this.innerText = 'Kopyalanamadı';
+                setTimeout(() => this.innerText = 'Sonucu Kopyala', 2000);
             }}.bind(this));
         " style="
             padding:8px 18px; font-size:14px; cursor:pointer;
             border:1px solid #ccc; border-radius:6px;
             background:#f0f2f6; color:#333;
-        ">\\U0001f4cb Sonucu Kopyala</button>
+        ">Sonucu Kopyala</button>
         """,
         height=48,
     )
