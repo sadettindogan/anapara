@@ -5,6 +5,7 @@ import os, time, tempfile, math, re, sys, subprocess
 
 st.set_page_config(page_title="Mahsup — GİB Tersine Hesap", page_icon="🧮")
 
+# ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
 def chromium_yolu_bul():
     homes = []
     if sys.platform == "win32":
@@ -20,10 +21,10 @@ def chromium_yolu_bul():
     for home in homes:
         if not os.path.isdir(home):
             continue
-        for _, _, files in os.walk(home):
+        for root, _, files in os.walk(home):
             for f in files:
                 if f in ("chrome", "chrome.exe", "chromium", "chromium.exe"):
-                    return os.path.join(_, f)
+                    return os.path.join(root, f)
 
     for candidate in ("chromium-browser", "chromium", "google-chrome", "chrome"):
         cmd = ["where", candidate] if sys.platform == "win32" else ["which", candidate]
@@ -31,14 +32,20 @@ def chromium_yolu_bul():
         if path and os.path.isfile(path):
             return path
 
-    for fixed in ("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/snap/bin/chromium"):
+    for fixed in (
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/google-chrome",
+        "/snap/bin/chromium",
+    ):
         if os.path.isfile(fixed):
             return fixed
     return None
 
 CHROMIUM_PATH = chromium_yolu_bul()
 
-TARIH_PATTERN = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b")
+# ─── YARDIMCI FONKSİYONLAR ───────────────────────────────────────────────────
+TARIH_PATTERN = re.compile(r"^(\d{1,2})[./](\d{1,2})[./](\d{4})$")
 
 def tarih_normalize(s: str) -> str:
     m = TARIH_PATTERN.match(s.strip())
@@ -46,8 +53,30 @@ def tarih_normalize(s: str) -> str:
         return f"{m.group(1).zfill(2)}.{m.group(2).zfill(2)}.{m.group(3)}"
     return s.strip()
 
-def tutar_parse(s: str) -> float:
-    return float(s.strip().replace(".", "").replace(",", "."))
+def tutar_dogrula_tek(deger_str: str):
+    """Kural: Nokta içermemeli, ondalık varsa virgül ile ayrılmalı, virgülden sonra en fazla 2 hane olmalı."""
+    deger = deger_str.strip()
+    if not deger:
+        return False, "Hedef tutar boş bırakılamaz."
+    if "." in deger:
+        return False, "Nokta (.) içeriyor — ondalık ayracı virgül (,) olmalıdır."
+    if "," in deger:
+        parcalar = deger.split(",")
+        if len(parcalar) > 2:
+            return False, "Birden fazla virgül içeriyor."
+        if len(parcalar[1]) > 2:
+            return False, f"Ondalık kısmı {len(parcalar[1])} hane — en fazla 2 hane olabilir."
+    temiz = deger.replace(",", "")
+    if not temiz.isdigit():
+        return False, "Geçersiz karakter (yalnızca rakam ve virgül kabul edilir)."
+    if float(deger.replace(",", ".")) <= 0:
+        return False, "Tutar sıfırdan büyük olmalıdır."
+    return True, None
+
+def tarih_dogrula_tek(t_str: str):
+    if not TARIH_PATTERN.match(t_str.strip()):
+        return False, "Tarih GG.AA.YYYY formatında olmalıdır."
+    return True, None
 
 def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str) -> float:
     reset_btn = page.query_selector("#reset")
@@ -104,94 +133,96 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
         pass
     return 0.0 if val is None else float(str(val).replace(",", "."))
 
-st.title("🧮 Mahsup — GİB Tersine Anapara Bulucu")
-st.caption("Hedef (Anapara + Gecikme Zammı) tutarına göre GİB sorgusuyla en yakın anaparayı bulur.")
+# ─── SESSION STATE ────────────────────────────────────────────────────────────
+for key, default in [
+    ("dogrulandi", False),
+    ("veri_cache", None),
+    ("sonuc_cache", None),
+]:
+    if key not in st.session_state:
+        st.session_state[key] = default
 
+# ─── BAŞLIK VE AÇIKLAMA ──────────────────────────────────────────────────────
+st.title("🧮 Mahsup — GİB Tersine Anapara Bulucu")
+st.markdown(
+    "Hedef **(Anapara + Gecikme Zammı)** tutarına göre GİB sorgusuyla en yakın anaparayı bulur.\n\n"
+    "*(\\*) Tutar verisi şu kurala uymazsa hata verecektir: "
+    "Nokta içermemeli, ondalık varsa virgül ile ayrılmalı, virgülden sonra en fazla iki hane olmalı.*"
+)
+
+# ─── VERİ GİRİŞİ ─────────────────────────────────────────────────────────────
 col1, col2, col3 = st.columns(3)
 with col1:
-    hedef_str = st.text_input("Hedef Toplam (TL)", value="100,00")
+    hedef_str = st.text_input("Hedef Toplam (TL) (*)", value="100,00")
 with col2:
-    vade_str = st.text_input("Vade Tarihi", value="01.01.2025")
+    vade_str = st.text_input("Vade Tarihi (GG.AA.YYYY)", value="01.01.2025")
 with col3:
-    odeme_str = st.text_input("Ödeme / Mahsup Tarihi", value="05.01.2025")
+    odeme_str = st.text_input("Ödeme / Mahsup Tarihi (GG.AA.YYYY)", value="05.01.2025")
 
 max_eksik = st.number_input("Maksimum Kabul Edilen Eksiklik (TL)", min_value=0.0, value=3.0, step=0.5)
 
-if st.button("🔍 Anapara Bul", type="primary"):
-    try:
-        hedef_toplam = tutar_parse(hedef_str)
-    except ValueError:
-        st.error("Geçerli bir hedef tutar girin.")
+enter_tiklandi = st.button("↵ Enter (Veriyi Kontrol Ederek Hata Denetiminden Geçirir.)")
+
+# ─── HATA DENETİMİ ───────────────────────────────────────────────────────────
+if enter_tiklandi:
+    st.session_state.dogrulandi = False
+    st.session_state.veri_cache = None
+    st.session_state.sonuc_cache = None
+
+    hatalar = []
+    ok_tutar, err_tutar = tutar_dogrula_tek(hedef_str)
+    if not ok_tutar:
+        hatalar.append({"Alan": "Hedef Toplam (*)", "Girilen Değer": hedef_str, "Hata": err_tutar})
+
+    ok_vade, err_vade = tarih_dogrula_tek(vade_str)
+    if not ok_vade:
+        hatalar.append({"Alan": "Vade Tarihi", "Girilen Değer": vade_str, "Hata": err_vade})
+
+    ok_odeme, err_odeme = tarih_dogrula_tek(odeme_str)
+    if not ok_odeme:
+        hatalar.append({"Alan": "Ödeme / Mahsup Tarihi", "Girilen Değer": odeme_str, "Hata": err_odeme})
+
+    if hatalar:
+        st.error(f"❌ {len(hatalar)} hata bulundu. Lütfen düzeltip tekrar kontrol edin.")
+        st.table(hatalar)
         st.stop()
 
-    durum = st.empty()
-    tmp_dir = tempfile.mkdtemp()
+    st.session_state.dogrulandi = True
+    st.session_state.veri_cache = {
+        "hedef_toplam": float(hedef_str.strip().replace(",", ".")),
+        "hedef_str": hedef_str.strip(),
+        "vade": tarih_normalize(vade_str),
+        "odeme": tarih_normalize(odeme_str),
+        "max_eksik": float(max_eksik),
+    }
+    st.success("✅ Veriler geçerli. İşlemi başlatmak için aşağıdan **Başlat** butonuna tıklayın.")
 
-    try:
-        with sync_playwright() as p:
-            launch_kwargs = dict(
-                headless=True,
-                args=[
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--disable-blink-features=AutomationControlled",
-                ],
-            )
-            if CHROMIUM_PATH:
-                launch_kwargs["executable_path"] = CHROMIUM_PATH
+# ─── BAŞLAT ───────────────────────────────────────────────────────────────────
+if st.session_state.dogrulandi and st.session_state.veri_cache:
+    if st.button("🚀 Başlat", type="primary"):
+        veri = st.session_state.veri_cache
+        hedef_toplam = veri["hedef_toplam"]
+        vade = veri["vade"]
+        odeme = veri["odeme"]
+        max_eksik_val = veri["max_eksik"]
 
-            browser = p.chromium.launch(**launch_kwargs)
-            context = browser.new_context(accept_downloads=True)
-            page = context.new_page()
-            page.goto("https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama")
-            page.wait_for_load_state("networkidle")
+        durum = st.empty()
+        tmp_dir = tempfile.mkdtemp()
 
-            durum.info("1. Sorgu: 1.000,00 TL referans oran alınıyor...")
-            ref_miktar = 1000.0
-            ref_zam = gib_tek_sorgu(page, tmp_dir, ref_miktar, vade_str, odeme_str)
-            ref_toplam = ref_miktar + ref_zam
+        try:
+            with sync_playwright() as p:
+                launch_kwargs = dict(
+                    headless=True,
+                    args=[
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                        "--disable-blink-features=AutomationControlled",
+                    ],
+                )
+                if CHROMIUM_PATH:
+                    launch_kwargs["executable_path"] = CHROMIUM_PATH
 
-            if ref_toplam <= 0:
-                browser.close()
-                st.error("GİB'den geçerli sonuç alınamadı.")
-                st.stop()
-
-            tahmin = math.floor(((hedef_toplam * ref_miktar) / ref_toplam) * 100) / 100
-            alt_sinir = hedef_toplam - max_eksik
-            en_iyi = None
-            sorgu_sayisi = 1
-
-            for adim in range(1, 7):
-                sorgu_sayisi += 1
-                durum.info(f"{sorgu_sayisi}. Sorgu: {tahmin:.2f} TL test ediliyor...")
-                zam = gib_tek_sorgu(page, tmp_dir, tahmin, vade_str, odeme_str)
-                toplam = round(tahmin + zam, 2)
-
-                if toplam <= hedef_toplam and (en_iyi is None or toplam > en_iyi["toplam"]):
-                    en_iyi = {"miktar": tahmin, "zam": zam, "toplam": toplam}
-
-                if alt_sinir <= toplam <= hedef_toplam:
-                    en_iyi = {"miktar": tahmin, "zam": zam, "toplam": toplam}
-                    break
-
-                fark = hedef_toplam - toplam
-                duzeltme = (fark / ref_toplam) * ref_miktar
-                if abs(duzeltme) < 0.01:
-                    duzeltme = -0.01 if toplam > hedef_toplam else 0.01
-                tahmin = max(0.0, round(tahmin + duzeltme, 2))
-
-            browser.close()
-
-        durum.empty()
-        if en_iyi:
-            fark_tl = round(hedef_toplam - en_iyi["toplam"], 2)
-            st.success(f"Tamamlandı ({sorgu_sayisi} GİB sorgusu)")
-            st.metric("Bulunan Anapara", f"{en_iyi['miktar']:.2f}".replace(".", ",") + " TL")
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Gecikme Zammı", f"{en_iyi['zam']:.2f}".replace(".", ",") + " TL")
-            c2.metric("Toplam", f"{en_iyi['toplam']:.2f}".replace(".", ",") + " TL")
-            c3.metric("Eksik Fark", f"{fark_tl:.2f}".replace(".", ",") + " TL")
-        else:
-            st.warning("Uygun anapara bulunamadı.")
-    except Exception as e:
-        st.error(f"Hata: {e}")
+                browser = p.chromium.launch(**launch_kwargs)
+                context = browser.new_context(accept_downloads=True)
+                page = context.new_page()
+                page.goto("
