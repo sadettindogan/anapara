@@ -188,6 +188,7 @@ for key, default in [
     ("veri_cache", None),
     ("sonuc_cache", None),
     ("zip_bytes", None),
+    ("form_sayaci", 0),
 ]:
     if key not in st.session_state:
         st.session_state[key] = default
@@ -202,15 +203,16 @@ st.markdown(
 )
 
 # ─── VERİ GİRİŞİ ─────────────────────────────────────────────────────────────
+fs = st.session_state.form_sayaci
 col1, col2, col3 = st.columns(3)
 with col1:
-    hedef_str = st.text_input("Hedef Toplam (TL) (*)", value="100,00")
+    hedef_str = st.text_input("Hedef Toplam (TL) (*)", value="100,00", key=f"hedef_{fs}")
 with col2:
-    vade_str = st.text_input("Vade Tarihi (GG.AA.YYYY)", value="01.01.2025")
+    vade_str = st.text_input("Vade Tarihi (GG.AA.YYYY)", value="01.01.2025", key=f"vade_{fs}")
 with col3:
-    odeme_str = st.text_input("Ödeme / Mahsup Tarihi (GG.AA.YYYY)", value="05.01.2025")
+    odeme_str = st.text_input("Ödeme / Mahsup Tarihi (GG.AA.YYYY)", value="05.01.2025", key=f"odeme_{fs}")
 
-max_eksik = st.number_input("Maksimum Kabul Edilen Eksiklik (TL)", min_value=0.0, value=3.0, step=0.5)
+max_eksik = st.number_input("Maksimum Kabul Edilen Eksiklik (TL)", min_value=0.0, value=3.0, step=0.5, key=f"eksik_{fs}")
 
 enter_tiklandi = st.button("↵ Enter (Veriyi Kontrol Ederek Hata Denetiminden Geçirir.)")
 
@@ -384,3 +386,13 @@ if st.session_state.zip_bytes:
         file_name="mahsup_gib_rapor.zip",
         mime="application/zip",
     )
+
+# ─── TEMİZLE ──────────────────────────────────────────────────────────────────
+st.markdown("---")
+if st.button("Temizle"):
+    st.session_state.dogrulandi = False
+    st.session_state.veri_cache = None
+    st.session_state.sonuc_cache = None
+    st.session_state.zip_bytes = None
+    st.session_state.form_sayaci += 1
+    st.rerun()
