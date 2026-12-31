@@ -290,10 +290,13 @@ st.markdown(
 st.markdown('<div class="portal-baslik">📄 Ana Para Rapor Portalı</div>', unsafe_allow_html=True)
 st.markdown(
     '<div class="portal-aciklama">'
-    'Satır sınırı yoktur. Başlık satırı olmadan <strong>Tutar(*) / Vade Tarihi / Ödeme Tarihi</strong> '
+    'Başlık satırı olmadan <strong>Tutar(*) / Vade Tarihi / Ödeme Tarihi</strong> '
     'sütunlarını Excel\'den kopyalayıp aşağıdaki kutuya yapıştırın <strong>(Ctrl+V)</strong>. '
     'Sonucu kopyalayıp aynı yere yapıştırabilirsiniz. GİB Sitesi çıktılarına <strong>İndir</strong> '
-    'butonu ile ulaşılabilir.'
+    'butonu ile ulaşılabilir.<br>'
+    'Uyarı: Tek seferde en fazla 20 satır (yaklaşık 80–100 GİB sorgusu) önerilir. '
+    'Daha yüksek adetlerde GİB tarafında yavaşlama veya zaman aşımı yaşanabilir; '
+    'büyük listeleri 10–20 satırlık partiler halinde çalıştırın.'
     '</div>',
     unsafe_allow_html=True,
 )
@@ -364,6 +367,11 @@ if enter_tiklandi:
                 st.table([{"Satır": s, "İçerik": ic, "Hata": h} for s, ic, h in hatalar])
             st.stop()
 
+        if len(temiz_satirlar) > 20:
+            st.warning(
+                f"⚠️ {len(temiz_satirlar)} satır algılandı. Tek seferde en fazla 20 satır "
+                "(yaklaşık 80–100 GİB sorgusu) önerilir; listeyi 10–20 satırlık partiler halinde çalıştırın."
+            )
         st.success(f"✅ {len(temiz_satirlar)} satır geçerli (Ortak Eksiklik Limiti: {max_eksik:.2f} TL). **Başlat** ile çalıştırın.")
 
 # ─── ÇOKLU SORGULAMA ──────────────────────────────────────────────────────────
@@ -381,6 +389,12 @@ if baslat_tiklandi:
             st.error(f"❌ {len(hatalar)} satırda format hatası:")
             st.table([{"Satır": s, "İçerik": ic, "Hata": h} for s, ic, h in hatalar])
         st.stop()
+
+    if len(temiz_satirlar) > 20:
+        st.warning(
+            f"⚠️ {len(temiz_satirlar)} satır algılandı. Tek seferde en fazla 20 satır "
+            "(yaklaşık 80–100 GİB sorgusu) önerilir; büyük listelerde zaman aşımı yaşanabilir."
+        )
 
     satirlar = temiz_satirlar
     max_eksik_val = float(max_eksik)
