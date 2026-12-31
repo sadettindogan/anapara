@@ -269,9 +269,14 @@ st.markdown(
     }
     .portal-aciklama {
         font-size: 0.98rem; color: #333; line-height: 1.5; margin-bottom: 0.85rem;
+        text-align: justify;
+    }
+    .portal-uyari-bosluk {
+        height: 0.9rem;
     }
     .portal-not {
         font-size: 0.88rem; font-style: italic; color: #444; margin-bottom: 1.1rem;
+        text-align: justify;
     }
     div[data-testid="stTextArea"] textarea {
         background-color: #f4f4f4;
@@ -293,8 +298,9 @@ st.markdown(
     'Başlık satırı olmadan <strong>Tutar(*) / Vade Tarihi / Ödeme Tarihi</strong> '
     'sütunlarını Excel\'den kopyalayıp aşağıdaki kutuya yapıştırın <strong>(Ctrl+V)</strong>. '
     'Sonucu kopyalayıp aynı yere yapıştırabilirsiniz. GİB Sitesi çıktılarına <strong>İndir</strong> '
-    'butonu ile ulaşılabilir.<br>'
-    'Uyarı: Tek seferde en fazla 20 satır (yaklaşık 80–100 GİB sorgusu) önerilir. '
+    'butonu ile ulaşılabilir.'
+    '<div class="portal-uyari-bosluk"></div>'
+    '<strong>Uyarı:</strong> Tek seferde en fazla 20 satır (yaklaşık 80–100 GİB sorgusu) önerilir. '
     'Daha yüksek adetlerde GİB tarafında yavaşlama veya zaman aşımı yaşanabilir; '
     'büyük listeleri 10–20 satırlık partiler halinde çalıştırın.'
     '</div>',
