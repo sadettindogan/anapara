@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright
 from openpyxl import load_workbook, Workbook
 import os, time, tempfile, math, re, sys, subprocess, io, zipfile
 
-st.set_page_config(page_title="Mahsup — GİB Tersine Hesap", page_icon="🧮")
+st.set_page_config(page_title="Mahsup — GİB Tersine Hesap", page_icon="🧮", layout="wide")
 
 # ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
 def chromium_yolu_bul():
@@ -45,17 +45,18 @@ def chromium_yolu_bul():
 CHROMIUM_PATH = chromium_yolu_bul()
 
 # ─── YARDIMCI FONKSİYONLAR ───────────────────────────────────────────────────
-TARIH_PATTERN = re.compile(r"^(\d{1,2})[./](\d{1,2})[./](\d{4})$")
+TARIH_SATIR_PATTERN = re.compile(r"\b(\d{1,2})[./](\d{1,2})[./](\d{4})\b")
+TARIH_TAM_PATTERN   = re.compile(r"^(\d{1,2})[./](\d{1,2})[./](\d{4})$")
 
 def tarih_normalize(s: str) -> str:
-    m = TARIH_PATTERN.match(s.strip())
+    m = TARIH_TAM_PATTERN.match(s.strip())
     if m:
         return f"{m.group(1).zfill(2)}.{m.group(2).zfill(2)}.{m.group(3)}"
     return s.strip()
 
-def tutar_dogrula_tek(deger_str: str):
+def tutar_dogrula_ham(deger_str: str):
     """Kural: Nokta içermemeli, ondalık varsa virgül ile ayrılmalı, virgülden sonra en fazla 2 hane olmalı."""
-    deger = deger_str.strip()
+    deger = str(deger_str).strip()
     if not deger:
         return False, "Hedef tutar boş bırakılamaz."
     if "." in deger:
@@ -73,16 +74,41 @@ def tutar_dogrula_tek(deger_str: str):
         return False, "Tutar sıfırdan büyük olmalıdır."
     return True, None
 
-def tarih_dogrula_tek(t_str: str):
-    if not TARIH_PATTERN.match(t_str.strip()):
+def tarih_dogrula_ham(t_str: str):
+    if not TARIH_TAM_PATTERN.match(str(t_str).strip()):
         return False, "Tarih GG.AA.YYYY formatında olmalıdır."
     return True, None
 
+def parse_coklu_satir(metin: str):
+    satirlar, hatali = [], []
+    for idx, raw in enumerate(metin.strip().splitlines(), start=1):
+        line = raw.strip()
+        if not line:
+            continue
+        hucreler = line.split("\t")
+        if len(hucreler) >= 3:
+            hedef = hucreler[0].strip()
+            vade  = tarih_normalize(hucreler[1].strip())
+            odeme = tarih_normalize(hucreler[2].strip())
+            satirlar.append((hedef, vade, odeme))
+            continue
+
+        tarihler = TARIH_SATIR_PATTERN.findall(line)
+        if len(tarihler) >= 2:
+            ilk = TARIH_SATIR_PATTERN.search(line)
+            hedef = line[:ilk.start()].strip().rstrip("\t ,")
+            vade  = f"{tarihler[0][0].zfill(2)}.{tarihler[0][1].zfill(2)}.{tarihler[0][2]}"
+            odeme = f"{tarihler[1][0].zfill(2)}.{tarihler[1][1].zfill(2)}.{tarihler[1][2]}"
+            if hedef:
+                satirlar.append((hedef, vade, odeme))
+            else:
+                hatali.append((idx, line, "Hedef tutar ayrıştırılamadı."))
+            continue
+
+        hatali.append((idx, line, "3 sütun bulunamadı (Hedef Tutar, Vade, Ödeme)."))
+    return satirlar, hatali
+
 def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str, etiket: str = "sorgu"):
-    """
-    GİB'den tek sorgu yapar.
-    Dönüş: (zam_float, pdf_bytes_or_none, excel_bytes_or_none)
-    """
     reset_btn = page.query_selector("#reset")
     if reset_btn and reset_btn.is_visible():
         reset_btn.click()
@@ -157,36 +183,39 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
     zam_float = 0.0 if val is None else float(str(val).replace(",", "."))
     return zam_float, pdf_bytes, excel_bytes
 
-def mahsup_ozet_xlsx_olustur(hedef_toplam, vade, odeme, sonuc):
+def toplu_xlsx_ve_zip_olustur(sonuc_listesi):
     wb = Workbook()
     ws = wb.active
-    ws.title = "Mahsup Sonuc"
-    ws.append(["Vade Tarihi", "Odeme Tarihi", "Hedef Toplam", "Bulunan Anapara", "GIB Gecikme Zammi", "Gerceklesen Toplam", "Eksik Fark"])
-    fark = round(hedef_toplam - sonuc["toplam"], 2)
-    ws.append([vade, odeme, hedef_toplam, sonuc["miktar"], sonuc["zam"], sonuc["toplam"], fark])
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
-
-def zip_paketle(hedef_toplam, vade, odeme, sonuc):
-    dosyalar = {}
-    if sonuc.get("pdf_bytes"):
-        dosyalar["mahsup_gib_sonuc.pdf"] = sonuc["pdf_bytes"]
-    if sonuc.get("excel_bytes"):
-        dosyalar["mahsup_gib_sonuc.xlsx"] = sonuc["excel_bytes"]
-    dosyalar["mahsup_ozet.xlsx"] = mahsup_ozet_xlsx_olustur(hedef_toplam, vade, odeme, sonuc)
+    ws.title = "Mahsup Sonuclari"
+    ws.append([
+        "Sira", "Hedef Toplam", "Vade Tarihi", "Odeme Tarihi",
+        "Bulunan Anapara", "GIB Gecikme Zammi", "Gerceklesen Toplam", "Eksik Fark", "Sorgu Sayisi"
+    ])
 
     zbuf = io.BytesIO()
     with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for ad, icerik in dosyalar.items():
-            zf.writestr(ad, icerik)
+        for idx, r in enumerate(sonuc_listesi, start=1):
+            ws.append([
+                idx, r["hedef"], r["vade"], r["odeme"],
+                r["miktar"], r["zam"], r["toplam"], r["fark"], r["sorgu_sayisi"]
+            ])
+            if r.get("pdf_bytes"):
+                zf.writestr(f"satir_{idx}_gib.pdf", r["pdf_bytes"])
+            if r.get("excel_bytes"):
+                zf.writestr(f"satir_{idx}_gib.xlsx", r["excel_bytes"])
+
+        xbuf = io.BytesIO()
+        wb.save(xbuf)
+        zf.writestr("mahsup_toplu_sonuc.xlsx", xbuf.getvalue())
+
     return zbuf.getvalue()
 
 # ─── SESSION STATE ────────────────────────────────────────────────────────────
 for key, default in [
     ("dogrulandi", False),
-    ("veri_cache", None),
-    ("sonuc_cache", None),
+    ("satirlar_cache", []),
+    ("eksik_cache", 3.0),
+    ("sonuc_listesi", []),
     ("zip_bytes", None),
     ("form_sayaci", 0),
 ]:
@@ -194,104 +223,136 @@ for key, default in [
         st.session_state[key] = default
 
 # ─── BAŞLIK VE AÇIKLAMA ──────────────────────────────────────────────────────
-st.title("🧮 Mahsup — GİB Tersine Anapara Bulucu")
+st.title("🧮 Mahsup — Çoklu GİB Tersine Anapara Bulucu")
 st.markdown(
-    "Hedef **(Anapara + Gecikme Zammı)** tutarına göre GİB sorgusuyla en yakın anaparayı bulur. "
-    "GİB Sitesi çıktılarına **İndir** butonu ile ulaşılabilir.\n\n"
+    "Başlık satırı olmadan **Hedef Toplam(*) / Vade Tarihi / Ödeme Tarihi** sütunlarını Excel'den "
+    "kopyalayıp sol kutuya yapıştırın **(Ctrl+V)**. **Maksimum Kabul Edilen Eksiklik (TL)** tüm satırlar "
+    "için sağ panelden tek seferde ayarlanır.\n\n"
     "*(\\*) Tutar verisi şu kurala uymazsa hata verecektir: "
     "Nokta içermemeli, ondalık varsa virgül ile ayrılmalı, virgülden sonra en fazla iki hane olmalı.*"
 )
 
-# ─── VERİ GİRİŞİ ─────────────────────────────────────────────────────────────
+# ─── İKİ SÜTUNLU GİRİŞ & SAĞ KONTROL PANELİ ──────────────────────────────────
 fs = st.session_state.form_sayaci
-col1, col2, col3 = st.columns(3)
-with col1:
-    hedef_str = st.text_input("Hedef Toplam (TL) (*)", value="100,00", key=f"hedef_{fs}")
-with col2:
-    vade_str = st.text_input("Vade Tarihi (GG.AA.YYYY)", value="01.01.2025", key=f"vade_{fs}")
-with col3:
-    odeme_str = st.text_input("Ödeme / Mahsup Tarihi (GG.AA.YYYY)", value="05.01.2025", key=f"odeme_{fs}")
+sol_col, sag_col = st.columns([3, 1.3], gap="large")
 
-max_eksik = st.number_input("Maksimum Kabul Edilen Eksiklik (TL)", min_value=0.0, value=3.0, step=0.5, key=f"eksik_{fs}")
+with sol_col:
+    metin_giris = st.text_area(
+        "Excel Verisi (Sekmeli / Ctrl+V)",
+        height=210,
+        placeholder="100,00\t01.01.2025\t05.01.2025\n500,00\t15.03.2024\t10.06.2024",
+        key=f"ta_mahsup_{fs}",
+    )
 
-enter_tiklandi = st.button("↵ Enter (Veriyi Kontrol Ederek Hata Denetiminden Geçirir.)")
+with sag_col:
+    st.markdown("#### ⚙️ Ortak Ayar & Kontrol")
+    max_eksik = st.number_input(
+        "Maksimum Kabul Edilen Eksiklik (TL)",
+        min_value=0.0,
+        value=3.0,
+        step=0.5,
+        help="Tüm satırlar için ortak uygulanır.",
+        key=f"eksik_{fs}",
+    )
+    enter_tiklandi = st.button("↵ Enter (Hata Denetimi)", use_container_width=True)
+    baslat_tiklandi = False
+    if st.session_state.dogrulandi and st.session_state.satirlar_cache:
+        baslat_tiklandi = st.button("🚀 Başlat", type="primary", use_container_width=True)
+    temizle_tiklandi = st.button("Temizle", use_container_width=True)
+
+# ─── TEMİZLE ──────────────────────────────────────────────────────────────────
+if temizle_tiklandi:
+    st.session_state.dogrulandi = False
+    st.session_state.satirlar_cache = []
+    st.session_state.sonuc_listesi = []
+    st.session_state.zip_bytes = None
+    st.session_state.form_sayaci += 1
+    st.rerun()
 
 # ─── HATA DENETİMİ ───────────────────────────────────────────────────────────
 if enter_tiklandi:
     st.session_state.dogrulandi = False
-    st.session_state.veri_cache = None
-    st.session_state.sonuc_cache = None
+    st.session_state.satirlar_cache = []
+    st.session_state.sonuc_listesi = []
     st.session_state.zip_bytes = None
 
-    hatalar = []
-    ok_tutar, err_tutar = tutar_dogrula_tek(hedef_str)
-    if not ok_tutar:
-        hatalar.append({"Alan": "Hedef Toplam (*)", "Girilen Değer": hedef_str, "Hata": err_tutar})
+    if not metin_giris.strip():
+        st.warning("⚠️ Lütfen en az bir satır veri yapıştırın.")
+    else:
+        satirlar, parse_hatalari = parse_coklu_satir(metin_giris)
+        if parse_hatalari:
+            st.error(f"❌ {len(parse_hatalari)} satırda format hatası:")
+            st.table([{"Satır": s, "İçerik": ic, "Hata": h} for s, ic, h in parse_hatalari])
+            st.stop()
 
-    ok_vade, err_vade = tarih_dogrula_tek(vade_str)
-    if not ok_vade:
-        hatalar.append({"Alan": "Vade Tarihi", "Girilen Değer": vade_str, "Hata": err_vade})
+        hatalar = []
+        temiz_satirlar = []
+        for idx, (hedef_s, vade_s, odeme_s) in enumerate(satirlar, start=1):
+            ok_t, err_t = tutar_dogrula_ham(hedef_s)
+            if not ok_t:
+                hatalar.append({"Satır": idx, "Alan": "Hedef Toplam (*)", "Değer": hedef_s, "Hata": err_t})
+            ok_v, err_v = tarih_dogrula_ham(vade_s)
+            if not ok_v:
+                hatalar.append({"Satır": idx, "Alan": "Vade Tarihi", "Değer": vade_s, "Hata": err_v})
+            ok_o, err_o = tarih_dogrula_ham(odeme_s)
+            if not ok_o:
+                hatalar.append({"Satır": idx, "Alan": "Ödeme Tarihi", "Değer": odeme_s, "Hata": err_o})
+            if ok_t and ok_v and ok_o:
+                temiz_satirlar.append((float(hedef_s.replace(",", ".")), vade_s, odeme_s, hedef_s))
 
-    ok_odeme, err_odeme = tarih_dogrula_tek(odeme_str)
-    if not ok_odeme:
-        hatalar.append({"Alan": "Ödeme / Mahsup Tarihi", "Girilen Değer": odeme_str, "Hata": err_odeme})
+        if hatalar:
+            st.error(f"❌ {len(hatalar)} hata bulundu. Lütfen düzeltip tekrar kontrol edin.")
+            st.table(hatalar)
+            st.stop()
 
-    if hatalar:
-        st.error(f"❌ {len(hatalar)} hata bulundu. Lütfen düzeltip tekrar kontrol edin.")
-        st.table(hatalar)
-        st.stop()
+        st.session_state.dogrulandi = True
+        st.session_state.satirlar_cache = temiz_satirlar
+        st.session_state.eksik_cache = float(max_eksik)
+        st.success(f"✅ {len(temiz_satirlar)} satır geçerli (Ortak Eksiklik Limiti: {max_eksik:.2f} TL). Sağdan **Başlat** ile çalıştırın.")
 
-    st.session_state.dogrulandi = True
-    st.session_state.veri_cache = {
-        "hedef_toplam": float(hedef_str.strip().replace(",", ".")),
-        "hedef_str": hedef_str.strip(),
-        "vade": tarih_normalize(vade_str),
-        "odeme": tarih_normalize(odeme_str),
-        "max_eksik": float(max_eksik),
-    }
-    st.success("✅ Veriler geçerli. İşlemi başlatmak için aşağıdan **Başlat** butonuna tıklayın.")
+# ─── ÇOKLU SORGULAMA ──────────────────────────────────────────────────────────
+if baslat_tiklandi and st.session_state.satirlar_cache:
+    satirlar = st.session_state.satirlar_cache
+    max_eksik_val = st.session_state.eksik_cache
+    durum = st.empty()
+    ilerleme = st.progress(0)
+    tmp_dir = tempfile.mkdtemp()
+    sonuclar = []
 
-# ─── BAŞLAT ───────────────────────────────────────────────────────────────────
-if st.session_state.dogrulandi and st.session_state.veri_cache:
-    if st.button("🚀 Başlat", type="primary"):
-        veri = st.session_state.veri_cache
-        hedef_toplam = veri["hedef_toplam"]
-        vade = veri["vade"]
-        odeme = veri["odeme"]
-        max_eksik_val = veri["max_eksik"]
+    try:
+        with sync_playwright() as p:
+            launch_kwargs = dict(
+                headless=True,
+                args=[
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-blink-features=AutomationControlled",
+                ],
+            )
+            if CHROMIUM_PATH:
+                launch_kwargs["executable_path"] = CHROMIUM_PATH
 
-        durum = st.empty()
-        tmp_dir = tempfile.mkdtemp()
+            browser = p.chromium.launch(**launch_kwargs)
+            context = browser.new_context(accept_downloads=True)
+            page = context.new_page()
+            page.goto("https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama")
+            page.wait_for_load_state("networkidle")
 
-        try:
-            with sync_playwright() as p:
-                launch_kwargs = dict(
-                    headless=True,
-                    args=[
-                        "--no-sandbox",
-                        "--disable-dev-shm-usage",
-                        "--disable-blink-features=AutomationControlled",
-                    ],
-                )
-                if CHROMIUM_PATH:
-                    launch_kwargs["executable_path"] = CHROMIUM_PATH
-
-                browser = p.chromium.launch(**launch_kwargs)
-                context = browser.new_context(accept_downloads=True)
-                page = context.new_page()
-                gib_url = "https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama"
-                page.goto(gib_url)
-                page.wait_for_load_state("networkidle")
-
-                durum.info("🔄 1. Sorgu: 1.000,00 TL referans oran alınıyor...")
+            toplam_satir = len(satirlar)
+            for s_idx, (hedef_toplam, vade, odeme, hedef_ham) in enumerate(satirlar, start=1):
+                durum.info(f"🔄 Satır {s_idx}/{toplam_satir}: Referans oran alınıyor...")
                 ref_miktar = 1000.0
-                ref_zam, _, _ = gib_tek_sorgu(page, tmp_dir, ref_miktar, vade, odeme, "ref")
+                ref_zam, _, _ = gib_tek_sorgu(page, tmp_dir, ref_miktar, vade, odeme, f"s{s_idx}_ref")
                 ref_toplam = ref_miktar + ref_zam
 
                 if ref_toplam <= 0:
-                    browser.close()
-                    st.error("❌ GİB'den geçerli sonuç alınamadı.")
-                    st.stop()
+                    sonuclar.append({
+                        "hedef": hedef_toplam, "vade": vade, "odeme": odeme,
+                        "miktar": 0.0, "zam": 0.0, "toplam": 0.0, "fark": hedef_toplam,
+                        "sorgu_sayisi": 1, "pdf_bytes": None, "excel_bytes": None,
+                    })
+                    ilerleme.progress(s_idx / toplam_satir)
+                    continue
 
                 tahmin = math.floor(((hedef_toplam * ref_miktar) / ref_toplam) * 100) / 100
                 alt_sinir = hedef_toplam - max_eksik_val
@@ -300,21 +361,16 @@ if st.session_state.dogrulandi and st.session_state.veri_cache:
 
                 for adim in range(1, 7):
                     sorgu_sayisi += 1
-                    durum.info(f"🔄 {sorgu_sayisi}. Sorgu: {tahmin:.2f} TL test ediliyor...")
-                    zam, pdf_b, xl_b = gib_tek_sorgu(page, tmp_dir, tahmin, vade, odeme, f"adim_{adim}")
+                    durum.info(f"🔄 Satır {s_idx}/{toplam_satir} — {sorgu_sayisi}. sorgu ({tahmin:.2f} TL)...")
+                    zam, pdf_b, xl_b = gib_tek_sorgu(page, tmp_dir, tahmin, vade, odeme, f"s{s_idx}_a{adim}")
                     toplam = round(tahmin + zam, 2)
 
                     kayit = {
-                        "miktar": tahmin,
-                        "zam": zam,
-                        "toplam": toplam,
-                        "pdf_bytes": pdf_b,
-                        "excel_bytes": xl_b,
+                        "miktar": tahmin, "zam": zam, "toplam": toplam,
+                        "pdf_bytes": pdf_b, "excel_bytes": xl_b,
                     }
-
                     if toplam <= hedef_toplam and (en_iyi is None or toplam > en_iyi["toplam"]):
                         en_iyi = kayit
-
                     if alt_sinir <= toplam <= hedef_toplam:
                         en_iyi = kayit
                         break
@@ -325,40 +381,61 @@ if st.session_state.dogrulandi and st.session_state.veri_cache:
                         duzeltme = -0.01 if toplam > hedef_toplam else 0.01
                     tahmin = max(0.0, round(tahmin + duzeltme, 2))
 
-                browser.close()
+                if en_iyi is None:
+                    en_iyi = {"miktar": tahmin, "zam": 0.0, "toplam": tahmin, "pdf_bytes": None, "excel_bytes": None}
 
-            durum.empty()
-            if en_iyi:
-                st.session_state.sonuc_cache = {
-                    **en_iyi,
-                    "hedef_toplam": hedef_toplam,
+                sonuclar.append({
+                    "hedef": hedef_toplam,
                     "vade": vade,
                     "odeme": odeme,
+                    "miktar": en_iyi["miktar"],
+                    "zam": en_iyi["zam"],
+                    "toplam": en_iyi["toplam"],
+                    "fark": round(hedef_toplam - en_iyi["toplam"], 2),
                     "sorgu_sayisi": sorgu_sayisi,
-                }
-                st.session_state.zip_bytes = zip_paketle(hedef_toplam, vade, odeme, en_iyi)
-            else:
-                st.warning("⚠️ Uygun anapara bulunamadı.")
-        except Exception as e:
-            st.error(f"❌ Hata: {e}")
+                    "pdf_bytes": en_iyi["pdf_bytes"],
+                    "excel_bytes": en_iyi["excel_bytes"],
+                })
+                ilerleme.progress(s_idx / toplam_satir)
 
-# ─── SONUÇ ────────────────────────────────────────────────────────────────────
-if st.session_state.sonuc_cache:
-    s = st.session_state.sonuc_cache
-    fark_tl = round(s["hedef_toplam"] - s["toplam"], 2)
-    anapara_str = f"{s['miktar']:.2f}".replace(".", ",")
-    zam_str = f"{s['zam']:.2f}".replace(".", ",")
-    kopya_metni = f"{anapara_str}\t{zam_str}"
+            browser.close()
 
+        durum.success(f"✅ {toplam_satir} satır tamamlandı.")
+        st.session_state.sonuc_listesi = sonuclar
+        st.session_state.zip_bytes = toplu_xlsx_ve_zip_olustur(sonuclar)
+
+    except Exception as e:
+        st.error(f"❌ Hata: {e}")
+
+# ─── SONUÇLAR ─────────────────────────────────────────────────────────────────
+if st.session_state.sonuc_listesi:
     st.markdown("---")
-    st.success(f"✅ Tamamlandı ({s['sorgu_sayisi']} GİB sorgusu)")
-    st.metric("Bulunan Anapara", f"{anapara_str} TL")
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Gecikme Zammı", f"{zam_str} TL")
-    c2.metric("Toplam", f"{s['toplam']:.2f}".replace(".", ",") + " TL")
-    c3.metric("Eksik Fark", f"{fark_tl:.2f}".replace(".", ",") + " TL")
+    tablo_satirlari = []
+    kopya_satirlari = []
 
+    for i, r in enumerate(st.session_state.sonuc_listesi, start=1):
+        ana_s = f"{r['miktar']:.2f}".replace(".", ",")
+        zam_s = f"{r['zam']:.2f}".replace(".", ",")
+        top_s = f"{r['toplam']:.2f}".replace(".", ",")
+        frk_s = f"{r['fark']:.2f}".replace(".", ",")
+        kopya_satirlari.append(f"{ana_s}\t{zam_s}")
+        tablo_satirlari.append({
+            "Satır": i,
+            "Hedef": f"{r['hedef']:.2f}".replace(".", ","),
+            "Vade": r["vade"],
+            "Ödeme": r["odeme"],
+            "Anapara": ana_s,
+            "Gecikme Zammı": zam_s,
+            "Toplam": top_s,
+            "Eksik Fark": frk_s,
+            "Sorgu": r["sorgu_sayisi"],
+        })
+
+    st.dataframe(tablo_satirlari, use_container_width=True, hide_index=True)
+
+    kopya_metni = "\n".join(kopya_satirlari)
     st.code(kopya_metni, language=None)
+
     kopya_js = kopya_metni.replace("\\", "\\\\").replace("`", "\\`")
     st.components.v1.html(
         f"""
@@ -383,16 +460,6 @@ if st.session_state.zip_bytes:
     st.download_button(
         label="📦 İndir (ZIP)",
         data=st.session_state.zip_bytes,
-        file_name="mahsup_gib_rapor.zip",
+        file_name="mahsup_toplu_rapor.zip",
         mime="application/zip",
     )
-
-# ─── TEMİZLE ──────────────────────────────────────────────────────────────────
-st.markdown("---")
-if st.button("Temizle"):
-    st.session_state.dogrulandi = False
-    st.session_state.veri_cache = None
-    st.session_state.sonuc_cache = None
-    st.session_state.zip_bytes = None
-    st.session_state.form_sayaci += 1
-    st.rerun()
