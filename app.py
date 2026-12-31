@@ -5,7 +5,7 @@ import os, time, tempfile, math, re, sys, subprocess, io, zipfile
 
 st.set_page_config(page_title="Ana Para Rapor Portalı", page_icon="📄", layout="centered")
 
-MAX_SATIR = 8
+MAX_SATIR = 5
 GIB_URL = "https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama"
 
 # ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
