@@ -5,7 +5,7 @@ import os, time, tempfile, math, re, sys, subprocess, io, zipfile
 
 st.set_page_config(page_title="Ana Para Rapor Portalı", page_icon="📄", layout="centered")
 
-MAX_SATIR = 15
+MAX_SATIR = 8
 GIB_URL = "https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama"
 
 # ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
@@ -326,9 +326,9 @@ st.markdown(
     'Sonucu kopyalayıp aynı yere yapıştırabilirsiniz. GİB Sitesi çıktılarına <strong>İndir</strong> '
     'butonu ile ulaşılabilir.'
     '<div class="portal-uyari-bosluk"></div>'
-    '<strong>Uyarı:</strong> Tek seferde en fazla 15 satır (yaklaşık 60–75 GİB sorgusu) önerilir. '
+    '<strong>Uyarı:</strong> Tek seferde en fazla 8 satır (yaklaşık 32–40 GİB sorgusu) önerilir. '
     'Daha yüksek adetlerde GİB tarafında yavaşlama veya zaman aşımı yaşanabilir; '
-    'büyük listeleri en fazla 15 satırlık partiler halinde çalıştırın.'
+    'büyük listeleri en fazla 8 satırlık partiler halinde çalıştırın.'
     '</div>',
     unsafe_allow_html=True,
 )
