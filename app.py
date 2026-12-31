@@ -5,6 +5,9 @@ import os, time, tempfile, math, re, sys, subprocess, io, zipfile
 
 st.set_page_config(page_title="Ana Para Rapor Portalı", page_icon="📄", layout="centered")
 
+MAX_SATIR = 8
+GIB_URL = "https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama"
+
 # ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
 def chromium_yolu_bul():
     homes = []
@@ -108,21 +111,33 @@ def parse_coklu_satir(metin: str):
         hatali.append((idx, line, "3 sütun bulunamadı (Hedef Tutar, Vade, Ödeme)."))
     return satirlar, hatali
 
+def gib_sayfa_ac(context, eski_page=None):
+    if eski_page is not None:
+        try:
+            eski_page.close()
+        except Exception:
+            pass
+    page = context.new_page()
+    page.set_default_timeout(25000)
+    page.goto(GIB_URL, timeout=35000)
+    page.wait_for_load_state("networkidle", timeout=35000)
+    return page
+
 def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str, etiket: str = "sorgu"):
     reset_btn = page.query_selector("#reset")
     if reset_btn and reset_btn.is_visible():
         reset_btn.click()
-        page.wait_for_selector("#odenecekMiktar1", timeout=10000)
+        page.wait_for_selector("#odenecekMiktar1", timeout=15000)
 
     dropdown_id = "gecikmeTipi1"
     mevcut = page.query_selector(f"input[name='{dropdown_id}']")
     mevcut_deger = (mevcut.get_attribute("value") or "") if mevcut else ""
     if "Gecikme Zammı" not in mevcut_deger and "gecikmezammi" not in mevcut_deger.lower():
-        dropdown_div = page.wait_for_selector(f"#{dropdown_id}", timeout=5000)
+        dropdown_div = page.wait_for_selector(f"#{dropdown_id}", timeout=8000)
         dropdown_div.scroll_into_view_if_needed()
         dropdown_div.click()
         time.sleep(0.3)
-        page.wait_for_selector("ul[role='listbox']", timeout=5000)
+        page.wait_for_selector("ul[role='listbox']", timeout=8000)
         gecikme_li = (
             page.query_selector("li[data-value='Gecikme Zammı']")
             or page.query_selector("li:has-text('Gecikme Zammı')")
@@ -132,24 +147,24 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
         else:
             page.keyboard.press("Escape")
 
-    inp_miktar = page.wait_for_selector("#odenecekMiktar1", timeout=10000)
+    inp_miktar = page.wait_for_selector("#odenecekMiktar1", timeout=15000)
     inp_miktar.click()
     inp_miktar.fill(f"{miktar_float:.2f}".replace(".", ","))
 
-    inp_vade = page.wait_for_selector("#vadeTarihi1", timeout=10000)
+    inp_vade = page.wait_for_selector("#vadeTarihi1", timeout=15000)
     inp_vade.click()
     inp_vade.fill(tarih_normalize(vade))
     page.keyboard.press("Escape")
 
-    inp_odeme = page.wait_for_selector("#odemeTarihi1", timeout=10000)
+    inp_odeme = page.wait_for_selector("#odemeTarihi1", timeout=15000)
     inp_odeme.click()
     inp_odeme.fill(tarih_normalize(odeme))
     page.keyboard.press("Escape")
 
-    page.wait_for_selector("#submit:enabled", timeout=10000)
+    page.wait_for_selector("#submit:enabled", timeout=15000)
     page.click("#submit")
     page.wait_for_selector("#exportPdfButton:enabled", timeout=30000)
-    time.sleep(0.5)
+    time.sleep(0.6)
 
     stamp = int(time.time() * 1000)
     pdf_yolu = os.path.join(tmp_dir, f"{etiket}_{stamp}.pdf")
@@ -188,8 +203,21 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
         except Exception:
             pass
 
-    time.sleep(0.6)
+    time.sleep(0.7)
     return zam_float, pdf_bytes, excel_bytes
+
+def gib_sorgu_kurtarmali(context, page, tmp_dir, miktar_float, vade, odeme, etiket, durum_fn=None):
+    son_hata = None
+    for deneme in range(2):
+        try:
+            zam, pdf_b, xl_b = gib_tek_sorgu(page, tmp_dir, miktar_float, vade, odeme, etiket)
+            return zam, pdf_b, xl_b, page, None
+        except Exception as e:
+            son_hata = str(e)
+            if durum_fn:
+                durum_fn(f"⚠️ {etiket} ({deneme + 1}. deneme) zaman aşımına uğradı, GİB oturumu yenileniyor...")
+            page = gib_sayfa_ac(context, page)
+    return 0.0, None, None, page, son_hata
 
 def toplu_xlsx_ve_zip_olustur(sonuc_listesi):
     wb = Workbook()
@@ -300,9 +328,9 @@ st.markdown(
     'Sonucu kopyalayıp aynı yere yapıştırabilirsiniz. GİB Sitesi çıktılarına <strong>İndir</strong> '
     'butonu ile ulaşılabilir.'
     '<div class="portal-uyari-bosluk"></div>'
-    '<strong>Uyarı:</strong> Tek seferde en fazla 20 satır (yaklaşık 80–100 GİB sorgusu) önerilir. '
+    '<strong>Uyarı:</strong> Tek seferde en fazla 8 satır (yaklaşık 32–40 GİB sorgusu) önerilir. '
     'Daha yüksek adetlerde GİB tarafında yavaşlama veya zaman aşımı yaşanabilir; '
-    'büyük listeleri 10–20 satırlık partiler halinde çalıştırın.'
+    'büyük listeleri en fazla 8 satırlık partiler halinde çalıştırın.'
     '</div>',
     unsafe_allow_html=True,
 )
@@ -373,11 +401,10 @@ if enter_tiklandi:
                 st.table([{"Satır": s, "İçerik": ic, "Hata": h} for s, ic, h in hatalar])
             st.stop()
 
-        if len(temiz_satirlar) > 20:
-            st.warning(
-                f"⚠️ {len(temiz_satirlar)} satır algılandı. Tek seferde en fazla 20 satır "
-                "(yaklaşık 80–100 GİB sorgusu) önerilir; listeyi 10–20 satırlık partiler halinde çalıştırın."
-            )
+        if len(temiz_satirlar) > MAX_SATIR:
+            st.error(f"❌ Tek seferde en fazla {MAX_SATIR} satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
+            st.stop()
+
         st.success(f"✅ {len(temiz_satirlar)} satır geçerli (Ortak Eksiklik Limiti: {max_eksik:.2f} TL). **Başlat** ile çalıştırın.")
 
 # ─── ÇOKLU SORGULAMA ──────────────────────────────────────────────────────────
@@ -396,11 +423,9 @@ if baslat_tiklandi:
             st.table([{"Satır": s, "İçerik": ic, "Hata": h} for s, ic, h in hatalar])
         st.stop()
 
-    if len(temiz_satirlar) > 20:
-        st.warning(
-            f"⚠️ {len(temiz_satirlar)} satır algılandı. Tek seferde en fazla 20 satır "
-            "(yaklaşık 80–100 GİB sorgusu) önerilir; büyük listelerde zaman aşımı yaşanabilir."
-        )
+    if len(temiz_satirlar) > MAX_SATIR:
+        st.error(f"❌ Tek seferde en fazla {MAX_SATIR} satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
+        st.stop()
 
     satirlar = temiz_satirlar
     max_eksik_val = float(max_eksik)
@@ -409,6 +434,7 @@ if baslat_tiklandi:
     tmp_dir = tempfile.mkdtemp()
     sonuclar = []
     ref_cache = {}
+    toplam_gib_sorgusu = 0
 
     try:
         with sync_playwright() as p:
@@ -425,30 +451,42 @@ if baslat_tiklandi:
 
             browser = p.chromium.launch(**launch_kwargs)
             context = browser.new_context(accept_downloads=True)
-            page = context.new_page()
-            page.goto("https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama")
-            page.wait_for_load_state("networkidle")
+            page = gib_sayfa_ac(context)
 
             toplam_satir = len(satirlar)
             for s_idx, (hedef_toplam, vade, odeme, hedef_ham) in enumerate(satirlar, start=1):
+                if toplam_gib_sorgusu > 0 and toplam_gib_sorgusu % 18 == 0:
+                    durum.info(f"🔄 Oturum tazeleniyor ({toplam_gib_sorgusu}. GİB sorgusu sonrası)...")
+                    page = gib_sayfa_ac(context, page)
+
                 ref_key = (vade, odeme)
                 ref_miktar = 1000.0
+                sorgu_sayisi = 0
+                satir_hatali = False
+
                 if ref_key in ref_cache:
                     ref_zam = ref_cache[ref_key]
-                    sorgu_sayisi = 0
                 else:
                     durum.info(f"🔄 Satır {s_idx}/{toplam_satir}: Referans oran alınıyor...")
-                    ref_zam, _, _ = gib_tek_sorgu(page, tmp_dir, ref_miktar, vade, odeme, f"s{s_idx}_ref")
-                    ref_cache[ref_key] = ref_zam
+                    ref_zam, _, _, page, err = gib_sorgu_kurtarmali(
+                        context, page, tmp_dir, ref_miktar, vade, odeme, f"s{s_idx}_ref", durum.info
+                    )
+                    toplam_gib_sorgusu += 1
                     sorgu_sayisi = 1
+                    if err is None:
+                        ref_cache[ref_key] = ref_zam
+                    else:
+                        satir_hatali = True
 
                 ref_toplam = ref_miktar + ref_zam
-                if ref_toplam <= 0:
+                if satir_hatali or ref_toplam <= 0:
                     sonuclar.append({
                         "hedef": hedef_toplam, "vade": vade, "odeme": odeme,
                         "miktar": 0.0, "zam": 0.0, "toplam": 0.0, "fark": hedef_toplam,
                         "sorgu_sayisi": max(1, sorgu_sayisi), "pdf_bytes": None, "excel_bytes": None,
                     })
+                    st.session_state.sonuc_listesi = list(sonuclar)
+                    st.session_state.zip_bytes = toplu_xlsx_ve_zip_olustur(sonuclar)
                     ilerleme.progress(s_idx / toplam_satir)
                     continue
 
@@ -458,10 +496,15 @@ if baslat_tiklandi:
 
                 for adim in range(1, 7):
                     sorgu_sayisi += 1
+                    toplam_gib_sorgusu += 1
                     durum.info(f"🔄 Satır {s_idx}/{toplam_satir} — {sorgu_sayisi}. sorgu ({tahmin:.2f} TL)...")
-                    zam, pdf_b, xl_b = gib_tek_sorgu(page, tmp_dir, tahmin, vade, odeme, f"s{s_idx}_a{adim}")
-                    toplam = round(tahmin + zam, 2)
+                    zam, pdf_b, xl_b, page, err = gib_sorgu_kurtarmali(
+                        context, page, tmp_dir, tahmin, vade, odeme, f"s{s_idx}_a{adim}", durum.info
+                    )
+                    if err is not None:
+                        continue
 
+                    toplam = round(tahmin + zam, 2)
                     kayit = {
                         "miktar": tahmin, "zam": zam, "toplam": toplam,
                         "pdf_bytes": pdf_b, "excel_bytes": xl_b,
@@ -493,15 +536,18 @@ if baslat_tiklandi:
                     "pdf_bytes": en_iyi["pdf_bytes"],
                     "excel_bytes": en_iyi["excel_bytes"],
                 })
+                st.session_state.sonuc_listesi = list(sonuclar)
+                st.session_state.zip_bytes = toplu_xlsx_ve_zip_olustur(sonuclar)
                 ilerleme.progress(s_idx / toplam_satir)
 
             browser.close()
 
-        durum.success(f"✅ {toplam_satir} satır tamamlandı.")
-        st.session_state.sonuc_listesi = sonuclar
-        st.session_state.zip_bytes = toplu_xlsx_ve_zip_olustur(sonuclar)
+        durum.success(f"✅ {toplam_satir} satır tamamlandı (Toplam {toplam_gib_sorgusu} GİB sorgusu).")
 
     except Exception as e:
+        if sonuclar:
+            st.session_state.sonuc_listesi = list(sonuclar)
+            st.session_state.zip_bytes = toplu_xlsx_ve_zip_olustur(sonuclar)
         st.error(f"❌ Hata: {e}")
 
 # ─── SONUÇLAR ─────────────────────────────────────────────────────────────────
