@@ -119,51 +119,79 @@ def gib_sayfa_ac(context, eski_page=None):
             pass
     page = context.new_page()
     page.set_default_timeout(25000)
-    page.goto(GIB_URL, timeout=35000)
-    page.wait_for_load_state("networkidle", timeout=35000)
+    page.goto(GIB_URL, wait_until="domcontentloaded", timeout=40000)
+    try:
+        page.wait_for_load_state("networkidle", timeout=20000)
+    except Exception:
+        pass
+    page.wait_for_selector("#odenecekMiktar1", state="visible", timeout=25000)
+    page.wait_for_selector("#submit", state="visible", timeout=25000)
+    time.sleep(0.5)
     return page
 
-def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str, etiket: str = "sorgu"):
-    reset_btn = page.query_selector("#reset")
-    if reset_btn and reset_btn.is_visible():
-        reset_btn.click()
-        page.wait_for_selector("#odenecekMiktar1", timeout=15000)
+def gib_tek_sorgu(
+    page,
+    tmp_dir: str,
+    miktar_float: float,
+    vade: str,
+    odeme: str,
+    etiket: str = "sorgu",
+    reset_kullan: bool = True,
+):
+    if reset_kullan:
+        reset_btn = page.query_selector("#reset")
+        if reset_btn and reset_btn.is_visible() and reset_btn.is_enabled():
+            reset_btn.click()
+            page.wait_for_selector("#odenecekMiktar1", state="visible", timeout=15000)
+            time.sleep(0.4)
 
     dropdown_id = "gecikmeTipi1"
     mevcut = page.query_selector(f"input[name='{dropdown_id}']")
     mevcut_deger = (mevcut.get_attribute("value") or "") if mevcut else ""
     if "Gecikme Zammı" not in mevcut_deger and "gecikmezammi" not in mevcut_deger.lower():
-        dropdown_div = page.wait_for_selector(f"#{dropdown_id}", timeout=8000)
+        dropdown_div = page.wait_for_selector(f"#{dropdown_id}", state="visible", timeout=10000)
         dropdown_div.scroll_into_view_if_needed()
         dropdown_div.click()
-        time.sleep(0.3)
-        page.wait_for_selector("ul[role='listbox']", timeout=8000)
-        gecikme_li = (
-            page.query_selector("li[data-value='Gecikme Zammı']")
-            or page.query_selector("li:has-text('Gecikme Zammı')")
-        )
-        if gecikme_li:
-            gecikme_li.click()
-        else:
+        time.sleep(0.35)
+        try:
+            page.wait_for_selector("ul[role='listbox']", timeout=8000)
+            gecikme_li = (
+                page.query_selector("li[data-value='Gecikme Zammı']")
+                or page.query_selector("li:has-text('Gecikme Zammı')")
+            )
+            if gecikme_li:
+                gecikme_li.click()
+            else:
+                page.keyboard.press("Escape")
+        except Exception:
             page.keyboard.press("Escape")
 
-    inp_miktar = page.wait_for_selector("#odenecekMiktar1", timeout=15000)
+    inp_miktar = page.wait_for_selector("#odenecekMiktar1", state="visible", timeout=15000)
     inp_miktar.click()
+    inp_miktar.fill("")
     inp_miktar.fill(f"{miktar_float:.2f}".replace(".", ","))
 
-    inp_vade = page.wait_for_selector("#vadeTarihi1", timeout=15000)
+    inp_vade = page.wait_for_selector("#vadeTarihi1", state="visible", timeout=15000)
     inp_vade.click()
+    inp_vade.fill("")
     inp_vade.fill(tarih_normalize(vade))
     page.keyboard.press("Escape")
 
-    inp_odeme = page.wait_for_selector("#odemeTarihi1", timeout=15000)
+    inp_odeme = page.wait_for_selector("#odemeTarihi1", state="visible", timeout=15000)
     inp_odeme.click()
+    inp_odeme.fill("")
     inp_odeme.fill(tarih_normalize(odeme))
     page.keyboard.press("Escape")
 
     page.wait_for_selector("#submit:enabled", timeout=15000)
     page.click("#submit")
-    page.wait_for_selector("#exportPdfButton:enabled", timeout=35000)
+
+    try:
+        page.wait_for_selector("#exportPdfButton:enabled", timeout=35000)
+    except Exception:
+        page.reload(wait_until="domcontentloaded", timeout=35000)
+        raise
+
     time.sleep(0.6)
 
     stamp = int(time.time() * 1000)
@@ -206,14 +234,27 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
     time.sleep(0.7)
     return zam_float, pdf_bytes, excel_bytes
 
-def gib_sorgu_kurtarmali(context, page, tmp_dir, miktar_float, vade, odeme, etiket, durum_fn=None):
-    for _ in range(2):
+def gib_sorgu_kurtarmali(
+    context,
+    page,
+    tmp_dir,
+    miktar_float,
+    vade,
+    odeme,
+    etiket,
+    durum_fn=None,
+    ilk_sorgu_mu=False,
+):
+    for deneme in range(2):
         try:
-            zam, pdf_b, xl_b = gib_tek_sorgu(page, tmp_dir, miktar_float, vade, odeme, etiket)
+            reset_kullan = not (ilk_sorgu_mu and deneme == 0)
+            zam, pdf_b, xl_b = gib_tek_sorgu(
+                page, tmp_dir, miktar_float, vade, odeme, etiket, reset_kullan=reset_kullan
+            )
             return zam, pdf_b, xl_b, page, False
-        except Exception:
+        except Exception as exc:
             if durum_fn:
-                durum_fn(f"⚠️ {etiket} zaman aşımına uğradı, GİB oturumu yenileniyor...")
+                durum_fn(f"⚠️ {etiket} ({deneme + 1}. deneme) zaman aşımına uğradı, GİB oturumu yenileniyor...")
             page = gib_sayfa_ac(context, page)
     return 0.0, None, None, page, True
 
@@ -447,6 +488,7 @@ if baslat_tiklandi:
             if CHROMIUM_PATH:
                 launch_kwargs["executable_path"] = CHROMIUM_PATH
 
+            durum.info("🔄 Tarayıcı ve GİB sayfası açılıyor...")
             browser = p.chromium.launch(**launch_kwargs)
             context = browser.new_context(accept_downloads=True)
             page = gib_sayfa_ac(context)
@@ -467,7 +509,15 @@ if baslat_tiklandi:
                 else:
                     durum.info(f"🔄 Satır {s_idx}/{toplam_satir}: Referans oran alınıyor...")
                     ref_zam, _, _, page, err = gib_sorgu_kurtarmali(
-                        context, page, tmp_dir, ref_miktar, vade, odeme, f"s{s_idx}_ref", durum.info
+                        context,
+                        page,
+                        tmp_dir,
+                        ref_miktar,
+                        vade,
+                        odeme,
+                        f"s{s_idx}_ref",
+                        durum.info,
+                        ilk_sorgu_mu=(toplam_gib_sorgusu == 0),
                     )
                     toplam_gib_sorgusu += 1
                     sorgu_sayisi = 1
@@ -497,7 +547,15 @@ if baslat_tiklandi:
                     toplam_gib_sorgusu += 1
                     durum.info(f"🔄 Satır {s_idx}/{toplam_satir} — {sorgu_sayisi}. sorgu ({tahmin:.2f} TL)...")
                     zam, pdf_b, xl_b, page, err = gib_sorgu_kurtarmali(
-                        context, page, tmp_dir, tahmin, vade, odeme, f"s{s_idx}_a{adim}", durum.info
+                        context,
+                        page,
+                        tmp_dir,
+                        tahmin,
+                        vade,
+                        odeme,
+                        f"s{s_idx}_a{adim}",
+                        durum.info,
+                        ilk_sorgu_mu=(toplam_gib_sorgusu == 1),
                     )
                     if err:
                         continue
