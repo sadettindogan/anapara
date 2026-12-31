@@ -250,7 +250,7 @@ def dogrula_ve_onbellekle(metin: str, eksiklik: float):
 for key, default in [
     ("dogrulandi", False),
     ("satirlar_cache", []),
-    ("eksik_cache", 3.0),
+    ("eksik_cache", 1.0),
     ("sonuc_listesi", []),
     ("zip_bytes", None),
     ("form_sayaci", 0),
@@ -323,7 +323,7 @@ enter_tiklandi = st.button("↵ Enter (Veriyi Kontrol Ederek Hata Denetiminden G
 max_eksik = st.number_input(
     "Maksimum Kabul Edilen Eksiklik (TL)",
     min_value=0.0,
-    value=3.0,
+    value=1.0,
     step=0.5,
     help="Tüm satırlar için ortak uygulanır.",
     key=f"eksik_{fs}",
