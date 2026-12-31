@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright
 from openpyxl import load_workbook, Workbook
 import os, time, tempfile, math, re, sys, subprocess, io, zipfile
 
-st.set_page_config(page_title="Mahsup — GİB Tersine Hesap", page_icon="🧮", layout="wide")
+st.set_page_config(page_title="Mahsup — GİB Tersine Hesap", page_icon="🧮")
 
 # ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
 def chromium_yolu_bul():
@@ -210,6 +210,34 @@ def toplu_xlsx_ve_zip_olustur(sonuc_listesi):
 
     return zbuf.getvalue()
 
+def dogrula_ve_onbellekle(metin: str, eksiklik: float):
+    satirlar, parse_hatalari = parse_coklu_satir(metin)
+    if parse_hatalari:
+        return False, parse_hatalari, []
+
+    hatalar = []
+    temiz_satirlar = []
+    for idx, (hedef_s, vade_s, odeme_s) in enumerate(satirlar, start=1):
+        ok_t, err_t = tutar_dogrula_ham(hedef_s)
+        if not ok_t:
+            hatalar.append({"Satır": idx, "Alan": "Hedef Toplam (*)", "Değer": hedef_s, "Hata": err_t})
+        ok_v, err_v = tarih_dogrula_ham(vade_s)
+        if not ok_v:
+            hatalar.append({"Satır": idx, "Alan": "Vade Tarihi", "Değer": vade_s, "Hata": err_v})
+        ok_o, err_o = tarih_dogrula_ham(odeme_s)
+        if not ok_o:
+            hatalar.append({"Satır": idx, "Alan": "Ödeme Tarihi", "Değer": odeme_s, "Hata": err_o})
+        if ok_t and ok_v and ok_o:
+            temiz_satirlar.append((float(hedef_s.replace(",", ".")), vade_s, odeme_s, hedef_s))
+
+    if hatalar:
+        return False, hatalar, []
+
+    st.session_state.dogrulandi = True
+    st.session_state.satirlar_cache = temiz_satirlar
+    st.session_state.eksik_cache = float(eksiklik)
+    return True, [], temiz_satirlar
+
 # ─── SESSION STATE ────────────────────────────────────────────────────────────
 for key, default in [
     ("dogrulandi", False),
@@ -226,38 +254,36 @@ for key, default in [
 st.title("🧮 Mahsup — Çoklu GİB Tersine Anapara Bulucu")
 st.markdown(
     "Başlık satırı olmadan **Hedef Toplam(*) / Vade Tarihi / Ödeme Tarihi** sütunlarını Excel'den "
-    "kopyalayıp sol kutuya yapıştırın **(Ctrl+V)**. **Maksimum Kabul Edilen Eksiklik (TL)** tüm satırlar "
-    "için sağ panelden tek seferde ayarlanır.\n\n"
+    "kopyalayıp aşağıdaki kutuya yapıştırın **(Ctrl+V)**. **Maksimum Kabul Edilen Eksiklik (TL)** "
+    "tüm satırlar için ortaktır.\n\n"
     "*(\\*) Tutar verisi şu kurala uymazsa hata verecektir: "
     "Nokta içermemeli, ondalık varsa virgül ile ayrılmalı, virgülden sonra en fazla iki hane olmalı.*"
 )
 
-# ─── İKİ SÜTUNLU GİRİŞ & SAĞ KONTROL PANELİ ──────────────────────────────────
+# ─── GİRİŞ & ALT KONTROL PANELİ ──────────────────────────────────────────────
 fs = st.session_state.form_sayaci
-sol_col, sag_col = st.columns([3, 1.3], gap="large")
+metin_giris = st.text_area(
+    "Excel Verisi (Sekmeli / Ctrl+V)",
+    height=200,
+    placeholder="100,00\t01.01.2025\t05.01.2025\n500,00\t15.03.2024\t10.06.2024",
+    key=f"ta_mahsup_{fs}",
+)
 
-with sol_col:
-    metin_giris = st.text_area(
-        "Excel Verisi (Sekmeli / Ctrl+V)",
-        height=210,
-        placeholder="100,00\t01.01.2025\t05.01.2025\n500,00\t15.03.2024\t10.06.2024",
-        key=f"ta_mahsup_{fs}",
-    )
+max_eksik = st.number_input(
+    "Maksimum Kabul Edilen Eksiklik (TL)",
+    min_value=0.0,
+    value=3.0,
+    step=0.5,
+    help="Tüm satırlar için ortak uygulanır.",
+    key=f"eksik_{fs}",
+)
 
-with sag_col:
-    st.markdown("#### ⚙️ Ortak Ayar & Kontrol")
-    max_eksik = st.number_input(
-        "Maksimum Kabul Edilen Eksiklik (TL)",
-        min_value=0.0,
-        value=3.0,
-        step=0.5,
-        help="Tüm satırlar için ortak uygulanır.",
-        key=f"eksik_{fs}",
-    )
+b1, b2, b3 = st.columns([2, 1.5, 1])
+with b1:
     enter_tiklandi = st.button("↵ Enter (Hata Denetimi)", use_container_width=True)
-    baslat_tiklandi = False
-    if st.session_state.dogrulandi and st.session_state.satirlar_cache:
-        baslat_tiklandi = st.button("🚀 Başlat", type="primary", use_container_width=True)
+with b2:
+    baslat_tiklandi = st.button("🚀 Başlat", type="primary", use_container_width=True)
+with b3:
     temizle_tiklandi = st.button("Temizle", use_container_width=True)
 
 # ─── TEMİZLE ──────────────────────────────────────────────────────────────────
@@ -279,41 +305,37 @@ if enter_tiklandi:
     if not metin_giris.strip():
         st.warning("⚠️ Lütfen en az bir satır veri yapıştırın.")
     else:
-        satirlar, parse_hatalari = parse_coklu_satir(metin_giris)
-        if parse_hatalari:
-            st.error(f"❌ {len(parse_hatalari)} satırda format hatası:")
-            st.table([{"Satır": s, "İçerik": ic, "Hata": h} for s, ic, h in parse_hatalari])
+        ok, hatalar, temiz_satirlar = dogrula_ve_onbellekle(metin_giris, max_eksik)
+        if not ok:
+            if hatalar and "Satır" in hatalar[0]:
+                st.error(f"❌ {len(hatalar)} hata bulundu. Lütfen düzeltip tekrar kontrol edin.")
+                st.table(hatalar)
+            else:
+                st.error(f"❌ {len(hatalar)} satırda format hatası:")
+                st.table([{"Satır": s, "İçerik": ic, "Hata": h} for s, ic, h in hatalar])
             st.stop()
 
-        hatalar = []
-        temiz_satirlar = []
-        for idx, (hedef_s, vade_s, odeme_s) in enumerate(satirlar, start=1):
-            ok_t, err_t = tutar_dogrula_ham(hedef_s)
-            if not ok_t:
-                hatalar.append({"Satır": idx, "Alan": "Hedef Toplam (*)", "Değer": hedef_s, "Hata": err_t})
-            ok_v, err_v = tarih_dogrula_ham(vade_s)
-            if not ok_v:
-                hatalar.append({"Satır": idx, "Alan": "Vade Tarihi", "Değer": vade_s, "Hata": err_v})
-            ok_o, err_o = tarih_dogrula_ham(odeme_s)
-            if not ok_o:
-                hatalar.append({"Satır": idx, "Alan": "Ödeme Tarihi", "Değer": odeme_s, "Hata": err_o})
-            if ok_t and ok_v and ok_o:
-                temiz_satirlar.append((float(hedef_s.replace(",", ".")), vade_s, odeme_s, hedef_s))
-
-        if hatalar:
-            st.error(f"❌ {len(hatalar)} hata bulundu. Lütfen düzeltip tekrar kontrol edin.")
-            st.table(hatalar)
-            st.stop()
-
-        st.session_state.dogrulandi = True
-        st.session_state.satirlar_cache = temiz_satirlar
-        st.session_state.eksik_cache = float(max_eksik)
-        st.success(f"✅ {len(temiz_satirlar)} satır geçerli (Ortak Eksiklik Limiti: {max_eksik:.2f} TL). Sağdan **Başlat** ile çalıştırın.")
+        st.success(f"✅ {len(temiz_satirlar)} satır geçerli (Ortak Eksiklik Limiti: {max_eksik:.2f} TL). **Başlat** ile çalıştırın.")
 
 # ─── ÇOKLU SORGULAMA ──────────────────────────────────────────────────────────
-if baslat_tiklandi and st.session_state.satirlar_cache:
-    satirlar = st.session_state.satirlar_cache
-    max_eksik_val = st.session_state.eksik_cache
+if baslat_tiklandi:
+    if not metin_giris.strip():
+        st.warning("⚠️ Lütfen en az bir satır veri yapıştırın.")
+        st.stop()
+
+    # Kullanıcı Enter'a basmadan Başlat'a tıklarsa da önce doğrulayıp çalıştırır
+    ok, hatalar, temiz_satirlar = dogrula_ve_onbellekle(metin_giris, max_eksik)
+    if not ok:
+        if hatalar and "Satır" in hatalar[0]:
+            st.error(f"❌ {len(hatalar)} hata bulundu. Lütfen düzeltip tekrar deneyin.")
+            st.table(hatalar)
+        else:
+            st.error(f"❌ {len(hatalar)} satırda format hatası:")
+            st.table([{"Satır": s, "İçerik": ic, "Hata": h} for s, ic, h in hatalar])
+        st.stop()
+
+    satirlar = temiz_satirlar
+    max_eksik_val = float(max_eksik)
     durum = st.empty()
     ilerleme = st.progress(0)
     tmp_dir = tempfile.mkdtemp()
