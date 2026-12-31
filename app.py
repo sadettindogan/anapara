@@ -149,6 +149,7 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
     page.wait_for_selector("#submit:enabled", timeout=10000)
     page.click("#submit")
     page.wait_for_selector("#exportPdfButton:enabled", timeout=30000)
+    time.sleep(0.5)
 
     stamp = int(time.time() * 1000)
     pdf_yolu = os.path.join(tmp_dir, f"{etiket}_{stamp}.pdf")
@@ -156,7 +157,7 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
 
     pdf_bytes = None
     try:
-        with page.expect_download(timeout=15000) as dl_info:
+        with page.expect_download(timeout=20000) as dl_info:
             page.click("#exportPdfButton")
         dl_info.value.save_as(pdf_yolu)
         with open(pdf_yolu, "rb") as f:
@@ -164,14 +165,21 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
     except Exception:
         pdf_bytes = None
 
-    with page.expect_download() as xl_info:
-        page.get_by_text("Excel'e Aktar").click()
-    xl_info.value.save_as(excel_yolu)
+    excel_bytes = None
+    zam_float = 0.0
+    try:
+        with page.expect_download(timeout=60000) as xl_info:
+            page.get_by_text("Excel'e Aktar").click()
+        xl_info.value.save_as(excel_yolu)
 
-    wb = load_workbook(excel_yolu, data_only=True)
-    val = wb.active["G3"].value
-    with open(excel_yolu, "rb") as f:
-        excel_bytes = f.read()
+        wb = load_workbook(excel_yolu, data_only=True)
+        val = wb.active["G3"].value
+        with open(excel_yolu, "rb") as f:
+            excel_bytes = f.read()
+        zam_float = 0.0 if val is None else float(str(val).replace(",", "."))
+    except Exception:
+        excel_bytes = None
+        zam_float = 0.0
 
     for p_file in (pdf_yolu, excel_yolu):
         try:
@@ -180,7 +188,7 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
         except Exception:
             pass
 
-    zam_float = 0.0 if val is None else float(str(val).replace(",", "."))
+    time.sleep(0.6)
     return zam_float, pdf_bytes, excel_bytes
 
 def toplu_xlsx_ve_zip_olustur(sonuc_listesi):
@@ -380,6 +388,7 @@ if baslat_tiklandi:
     ilerleme = st.progress(0)
     tmp_dir = tempfile.mkdtemp()
     sonuclar = []
+    ref_cache = {}
 
     try:
         with sync_playwright() as p:
@@ -402,16 +411,23 @@ if baslat_tiklandi:
 
             toplam_satir = len(satirlar)
             for s_idx, (hedef_toplam, vade, odeme, hedef_ham) in enumerate(satirlar, start=1):
-                durum.info(f"🔄 Satır {s_idx}/{toplam_satir}: Referans oran alınıyor...")
+                ref_key = (vade, odeme)
                 ref_miktar = 1000.0
-                ref_zam, _, _ = gib_tek_sorgu(page, tmp_dir, ref_miktar, vade, odeme, f"s{s_idx}_ref")
-                ref_toplam = ref_miktar + ref_zam
+                if ref_key in ref_cache:
+                    ref_zam = ref_cache[ref_key]
+                    sorgu_sayisi = 0
+                else:
+                    durum.info(f"🔄 Satır {s_idx}/{toplam_satir}: Referans oran alınıyor...")
+                    ref_zam, _, _ = gib_tek_sorgu(page, tmp_dir, ref_miktar, vade, odeme, f"s{s_idx}_ref")
+                    ref_cache[ref_key] = ref_zam
+                    sorgu_sayisi = 1
 
+                ref_toplam = ref_miktar + ref_zam
                 if ref_toplam <= 0:
                     sonuclar.append({
                         "hedef": hedef_toplam, "vade": vade, "odeme": odeme,
                         "miktar": 0.0, "zam": 0.0, "toplam": 0.0, "fark": hedef_toplam,
-                        "sorgu_sayisi": 1, "pdf_bytes": None, "excel_bytes": None,
+                        "sorgu_sayisi": max(1, sorgu_sayisi), "pdf_bytes": None, "excel_bytes": None,
                     })
                     ilerleme.progress(s_idx / toplam_satir)
                     continue
@@ -419,7 +435,6 @@ if baslat_tiklandi:
                 tahmin = math.floor(((hedef_toplam * ref_miktar) / ref_toplam) * 100) / 100
                 alt_sinir = hedef_toplam - max_eksik_val
                 en_iyi = None
-                sorgu_sayisi = 1
 
                 for adim in range(1, 7):
                     sorgu_sayisi += 1
