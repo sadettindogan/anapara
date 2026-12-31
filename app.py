@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright
 from openpyxl import load_workbook, Workbook
 import os, time, tempfile, math, re, sys, subprocess, io, zipfile
 
-st.set_page_config(page_title="Gecikme Zammı Rapor Portalı", page_icon="📄", layout="centered")
+st.set_page_config(page_title="Ana Para Rapor Portalı", page_icon="📄", layout="centered")
 
 # ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
 def chromium_yolu_bul():
@@ -279,7 +279,7 @@ st.markdown(
 )
 
 # ─── BAŞLIK VE AÇIKLAMA ──────────────────────────────────────────────────────
-st.markdown('<div class="portal-baslik">📄 Gecikme Zammı Rapor Portalı</div>', unsafe_allow_html=True)
+st.markdown('<div class="portal-baslik">📄 Ana Para Rapor Portalı</div>', unsafe_allow_html=True)
 st.markdown(
     '<div class="portal-aciklama">'
     'Satır sınırı yoktur. Başlık satırı olmadan <strong>Tutar(*) / Vade Tarihi / Ödeme Tarihi</strong> '
@@ -311,22 +311,20 @@ metin_giris = st.text_area(
 
 enter_tiklandi = st.button("↵ Enter (Veriyi Kontrol Ederek Hata Denetiminden Geçirir.)")
 
-# ─── ORTAK TOLERANS & İŞLEM BUTONLARI (ALT KISIM) ────────────────────────────
-alt1, alt2, alt3 = st.columns([2, 1.2, 1])
-with alt1:
-    max_eksik = st.number_input(
-        "Maksimum Kabul Edilen Eksiklik (TL)",
-        min_value=0.0,
-        value=3.0,
-        step=0.5,
-        help="Tüm satırlar için ortak uygulanır.",
-        key=f"eksik_{fs}",
-    )
-with alt2:
-    st.markdown("<div style='height: 1.75rem;'></div>", unsafe_allow_html=True)
+# ─── ORTAK TOLERANS & ALTINDA BAŞLAT / TEMİZLE ────────────────────────────────
+max_eksik = st.number_input(
+    "Maksimum Kabul Edilen Eksiklik (TL)",
+    min_value=0.0,
+    value=3.0,
+    step=0.5,
+    help="Tüm satırlar için ortak uygulanır.",
+    key=f"eksik_{fs}",
+)
+
+btn_sol, btn_sag = st.columns([1.4, 1])
+with btn_sol:
     baslat_tiklandi = st.button("🚀 Başlat", type="primary", use_container_width=True)
-with alt3:
-    st.markdown("<div style='height: 1.75rem;'></div>", unsafe_allow_html=True)
+with btn_sag:
     temizle_tiklandi = st.button("Temizle", use_container_width=True)
 
 # ─── TEMİZLE ──────────────────────────────────────────────────────────────────
