@@ -5,7 +5,7 @@ import os, time, tempfile, math, re, sys, subprocess, io, zipfile
 
 st.set_page_config(page_title="Ana Para Rapor Portalı", page_icon="📄", layout="centered")
 
-MAX_SATIR = 5
+MAX_SATIR = 8
 GIB_URL = "https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama"
 
 # ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
@@ -338,9 +338,9 @@ st.markdown(
     'sütunlarını Excel\'den kopyalayıp aşağıdaki kutuya yapıştırın <strong>(Ctrl+V)</strong>. '
     'Sonucu kopyalayıp aynı yere yapıştırabilirsiniz. GİB Sitesi çıktılarına <strong>İndir</strong> '
     'butonu ile ulaşılabilir.<br>'
-    '<strong>Uyarı:</strong> Tek seferde en fazla 5 adet (satır) çalıştırılabilir. '
+    '<strong>Uyarı:</strong> Tek seferde en fazla 8 satır çalıştırılabilir. '
     'GİB tarafında yavaşlama veya zaman aşımı yaşanabilir; '
-    'büyük listeleri en fazla 5 adetlik partiler halinde çalıştırın.'
+    'büyük listeleri en fazla 8 satırlık partiler halinde çalıştırın.'
     '</div>',
     unsafe_allow_html=True,
 )
@@ -412,7 +412,7 @@ if enter_tiklandi:
             st.stop()
 
         if len(temiz_satirlar) > MAX_SATIR:
-            st.error(f"❌ Tek seferde en fazla {MAX_SATIR} adet satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
+            st.error(f"❌ Tek seferde en fazla {MAX_SATIR} satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
             st.stop()
 
         st.success(f"✅ {len(temiz_satirlar)} satır geçerli (Ortak Eksiklik Limiti: {max_eksik:.2f} TL). **Başlat** ile çalıştırın.")
@@ -434,7 +434,7 @@ if baslat_tiklandi:
         st.stop()
 
     if len(temiz_satirlar) > MAX_SATIR:
-        st.error(f"❌ Tek seferde en fazla {MAX_SATIR} adet satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
+        st.error(f"❌ Tek seferde en fazla {MAX_SATIR} satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
         st.stop()
 
     satirlar = temiz_satirlar
@@ -583,4 +583,39 @@ if st.session_state.sonuc_listesi:
             "Gecikme Zammı": zam_s,
             "Toplam": top_s,
             "Eksik Fark": frk_s,
-            "Sorgu":
+            "Sorgu": r["sorgu_sayisi"],
+            "Durum": r.get("durum", "OK"),
+        })
+
+    st.dataframe(tablo_satirlari, use_container_width=True, hide_index=True)
+
+    kopya_metni = "\n".join(kopya_satirlari)
+    st.code(kopya_metni, language=None)
+
+    kopya_js = kopya_metni.replace("\\", "\\\\").replace("`", "\\`")
+    st.components.v1.html(
+        f"""
+        <button onclick="
+            navigator.clipboard.writeText(`{kopya_js}`).then(function() {{
+                this.innerText = 'Kopyalandı!';
+                setTimeout(() => this.innerText = 'Sonucu Kopyala', 2000);
+            }}.bind(this)).catch(function() {{
+                this.innerText = 'Kopyalanamadı';
+                setTimeout(() => this.innerText = 'Sonucu Kopyala', 2000);
+            }}.bind(this));
+        " style="
+            padding:8px 18px; font-size:14px; cursor:pointer;
+            border:1px solid #bdbdbd; border-radius:6px;
+            background:#f4f4f4; color:#333;
+        ">Sonucu Kopyala</button>
+        """,
+        height=48,
+    )
+
+if st.session_state.zip_bytes:
+    st.download_button(
+        label="İndir",
+        data=st.session_state.zip_bytes,
+        file_name="mahsup_toplu_rapor.zip",
+        mime="application/zip",
+    )
