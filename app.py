@@ -5,7 +5,7 @@ import os, time, tempfile, math, re, sys, subprocess, io, zipfile
 
 st.set_page_config(page_title="Ana Para Rapor Portalı", page_icon="📄", layout="centered")
 
-MAX_SATIR = 8
+MAX_SATIR = 5
 GIB_URL = "https://dijital.gib.gov.tr/hesaplamalar/GecikmeZamVeFaizHesaplama"
 
 # ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
@@ -338,9 +338,9 @@ st.markdown(
     'sütunlarını Excel\'den kopyalayıp aşağıdaki kutuya yapıştırın <strong>(Ctrl+V)</strong>. '
     'Sonucu kopyalayıp aynı yere yapıştırabilirsiniz. GİB Sitesi çıktılarına <strong>İndir</strong> '
     'butonu ile ulaşılabilir.<br>'
-    '<strong>Uyarı:</strong> Tek seferde en fazla 8 satır çalıştırılabilir. '
+    '<strong>Uyarı:</strong> Tek seferde en fazla 5 adet (satır) çalıştırılabilir. '
     'GİB tarafında yavaşlama veya zaman aşımı yaşanabilir; '
-    'büyük listeleri en fazla 8 satırlık partiler halinde çalıştırın.'
+    'büyük listeleri en fazla 5 adetlik partiler halinde çalıştırın.'
     '</div>',
     unsafe_allow_html=True,
 )
@@ -412,7 +412,7 @@ if enter_tiklandi:
             st.stop()
 
         if len(temiz_satirlar) > MAX_SATIR:
-            st.error(f"❌ Tek seferde en fazla {MAX_SATIR} satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
+            st.error(f"❌ Tek seferde en fazla {MAX_SATIR} adet satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
             st.stop()
 
         st.success(f"✅ {len(temiz_satirlar)} satır geçerli (Ortak Eksiklik Limiti: {max_eksik:.2f} TL). **Başlat** ile çalıştırın.")
@@ -434,7 +434,7 @@ if baslat_tiklandi:
         st.stop()
 
     if len(temiz_satirlar) > MAX_SATIR:
-        st.error(f"❌ Tek seferde en fazla {MAX_SATIR} satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
+        st.error(f"❌ Tek seferde en fazla {MAX_SATIR} adet satır girebilirsiniz ({len(temiz_satirlar)} satır algılandı).")
         st.stop()
 
     satirlar = temiz_satirlar
@@ -493,129 +493,4 @@ if baslat_tiklandi:
                         "sorgu_sayisi": max(1, sorgu_sayisi), "pdf_bytes": None, "excel_bytes": None,
                         "durum": f"HATA: {(satir_err or 'Referans 0')[:80]}",
                     })
-                    st.session_state.sonuc_listesi = list(sonuclar)
-                    st.session_state.zip_bytes = toplu_xlsx_ve_zip_olustur(sonuclar)
-                    ilerleme.progress(s_idx / toplam_satir)
-                    continue
-
-                tahmin = math.floor(((hedef_toplam * ref_miktar) / ref_toplam) * 100) / 100
-                alt_sinir = hedef_toplam - max_eksik_val
-                en_iyi = None
-                son_adim_err = None
-
-                for adim in range(1, 7):
-                    sorgu_sayisi += 1
-                    toplam_gib_sorgusu += 1
-                    durum.info(f"🔄 Satır {s_idx}/{toplam_satir} — {sorgu_sayisi}. sorgu ({tahmin:.2f} TL)...")
-                    zam, pdf_b, xl_b, page, err = gib_sorgu_kurtarmali(
-                        context, page, tmp_dir, tahmin, vade, odeme,
-                        f"s{s_idx}_a{adim}", durum.info, ilk_mi=(toplam_gib_sorgusu == 1)
-                    )
-                    if err is not None:
-                        son_adim_err = err
-                        continue
-
-                    toplam = round(tahmin + zam, 2)
-                    kayit = {
-                        "miktar": tahmin, "zam": zam, "toplam": toplam,
-                        "pdf_bytes": pdf_b, "excel_bytes": xl_b,
-                    }
-                    if toplam <= hedef_toplam and (en_iyi is None or toplam > en_iyi["toplam"]):
-                        en_iyi = kayit
-                    if alt_sinir <= toplam <= hedef_toplam:
-                        en_iyi = kayit
-                        break
-
-                    fark = hedef_toplam - toplam
-                    duzeltme = (fark / ref_toplam) * ref_miktar
-                    if abs(duzeltme) < 0.01:
-                        duzeltme = -0.01 if toplam > hedef_toplam else 0.01
-                    tahmin = max(0.0, round(tahmin + duzeltme, 2))
-
-                if en_iyi is None:
-                    en_iyi = {"miktar": tahmin, "zam": 0.0, "toplam": tahmin, "pdf_bytes": None, "excel_bytes": None}
-
-                sonuclar.append({
-                    "hedef": hedef_toplam,
-                    "vade": vade,
-                    "odeme": odeme,
-                    "miktar": en_iyi["miktar"],
-                    "zam": en_iyi["zam"],
-                    "toplam": en_iyi["toplam"],
-                    "fark": round(hedef_toplam - en_iyi["toplam"], 2),
-                    "sorgu_sayisi": sorgu_sayisi,
-                    "pdf_bytes": en_iyi["pdf_bytes"],
-                    "excel_bytes": en_iyi["excel_bytes"],
-                    "durum": "OK" if son_adim_err is None else f"KISMI: {son_adim_err[:60]}",
-                })
-                st.session_state.sonuc_listesi = list(sonuclar)
-                st.session_state.zip_bytes = toplu_xlsx_ve_zip_olustur(sonuclar)
-                ilerleme.progress(s_idx / toplam_satir)
-
-            browser.close()
-
-        durum.success(f"✅ {toplam_satir} satır tamamlandı (Toplam {toplam_gib_sorgusu} GİB sorgusu).")
-
-    except Exception as e:
-        if sonuclar:
-            st.session_state.sonuc_listesi = list(sonuclar)
-            st.session_state.zip_bytes = toplu_xlsx_ve_zip_olustur(sonuclar)
-        st.error(f"❌ Hata: {e}")
-
-# ─── SONUÇLAR ─────────────────────────────────────────────────────────────────
-if st.session_state.sonuc_listesi:
-    st.markdown("---")
-    tablo_satirlari = []
-    kopya_satirlari = []
-
-    for i, r in enumerate(st.session_state.sonuc_listesi, start=1):
-        ana_s = f"{r['miktar']:.2f}".replace(".", ",")
-        zam_s = f"{r['zam']:.2f}".replace(".", ",")
-        top_s = f"{r['toplam']:.2f}".replace(".", ",")
-        frk_s = f"{r['fark']:.2f}".replace(".", ",")
-        kopya_satirlari.append(f"{ana_s}\t{zam_s}")
-        tablo_satirlari.append({
-            "Satır": i,
-            "Hedef": f"{r['hedef']:.2f}".replace(".", ","),
-            "Vade": r["vade"],
-            "Ödeme": r["odeme"],
-            "Anapara": ana_s,
-            "Gecikme Zammı": zam_s,
-            "Toplam": top_s,
-            "Eksik Fark": frk_s,
-            "Sorgu": r["sorgu_sayisi"],
-            "Durum": r.get("durum", "OK"),
-        })
-
-    st.dataframe(tablo_satirlari, use_container_width=True, hide_index=True)
-
-    kopya_metni = "\n".join(kopya_satirlari)
-    st.code(kopya_metni, language=None)
-
-    kopya_js = kopya_metni.replace("\\", "\\\\").replace("`", "\\`")
-    st.components.v1.html(
-        f"""
-        <button onclick="
-            navigator.clipboard.writeText(`{kopya_js}`).then(function() {{
-                this.innerText = 'Kopyalandı!';
-                setTimeout(() => this.innerText = 'Sonucu Kopyala', 2000);
-            }}.bind(this)).catch(function() {{
-                this.innerText = 'Kopyalanamadı';
-                setTimeout(() => this.innerText = 'Sonucu Kopyala', 2000);
-            }}.bind(this));
-        " style="
-            padding:8px 18px; font-size:14px; cursor:pointer;
-            border:1px solid #bdbdbd; border-radius:6px;
-            background:#f4f4f4; color:#333;
-        ">Sonucu Kopyala</button>
-        """,
-        height=48,
-    )
-
-if st.session_state.zip_bytes:
-    st.download_button(
-        label="İndir",
-        data=st.session_state.zip_bytes,
-        file_name="mahsup_toplu_rapor.zip",
-        mime="application/zip",
-    )
+                    st.session_state.sonuc_listesi = list(sonu
