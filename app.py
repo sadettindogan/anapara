@@ -207,7 +207,7 @@ def gib_tek_sorgu(page, tmp_dir: str, miktar_float: float, vade: str, odeme: str
     return zam_float, pdf_bytes, excel_bytes
 
 def gib_sorgu_kurtarmali(context, page, tmp_dir, miktar_float, vade, odeme, etiket, durum_fn=None):
-    for deneme in range(2):
+    for _ in range(2):
         try:
             zam, pdf_b, xl_b = gib_tek_sorgu(page, tmp_dir, miktar_float, vade, odeme, etiket)
             return zam, pdf_b, xl_b, page, False
@@ -597,4 +597,10 @@ if st.session_state.sonuc_listesi:
         height=48,
     )
 
-if st.
+if st.session_state.zip_bytes:
+    st.download_button(
+        label="İndir",
+        data=st.session_state.zip_bytes,
+        file_name="mahsup_toplu_rapor.zip",
+        mime="application/zip",
+    )
