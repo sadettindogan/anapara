@@ -3,7 +3,7 @@ from playwright.sync_api import sync_playwright
 from openpyxl import load_workbook, Workbook
 import os, time, tempfile, math, re, sys, subprocess, io, zipfile
 
-st.set_page_config(page_title="Mahsup — GİB Tersine Hesap", page_icon="🧮")
+st.set_page_config(page_title="Gecikme Zammı Rapor Portalı", page_icon="📄", layout="centered")
 
 # ─── CHROMİUM YOLU OTO-TESPİT ────────────────────────────────────────────────
 def chromium_yolu_bul():
@@ -220,7 +220,7 @@ def dogrula_ve_onbellekle(metin: str, eksiklik: float):
     for idx, (hedef_s, vade_s, odeme_s) in enumerate(satirlar, start=1):
         ok_t, err_t = tutar_dogrula_ham(hedef_s)
         if not ok_t:
-            hatalar.append({"Satır": idx, "Alan": "Hedef Toplam (*)", "Değer": hedef_s, "Hata": err_t})
+            hatalar.append({"Satır": idx, "Alan": "Tutar (*)", "Değer": hedef_s, "Hata": err_t})
         ok_v, err_v = tarih_dogrula_ham(vade_s)
         if not ok_v:
             hatalar.append({"Satır": idx, "Alan": "Vade Tarihi", "Değer": vade_s, "Hata": err_v})
@@ -250,40 +250,83 @@ for key, default in [
     if key not in st.session_state:
         st.session_state[key] = default
 
-# ─── BAŞLIK VE AÇIKLAMA ──────────────────────────────────────────────────────
-st.title("🧮 Mahsup — Çoklu GİB Tersine Anapara Bulucu")
+# ─── STİL (GÖRSELLE UYUMLU SADE DÜZEN) ────────────────────────────────────────
 st.markdown(
-    "Başlık satırı olmadan **Hedef Toplam(*) / Vade Tarihi / Ödeme Tarihi** sütunlarını Excel'den "
-    "kopyalayıp aşağıdaki kutuya yapıştırın **(Ctrl+V)**. **Maksimum Kabul Edilen Eksiklik (TL)** "
-    "tüm satırlar için ortaktır.\n\n"
-    "*(\\*) Tutar verisi şu kurala uymazsa hata verecektir: "
-    "Nokta içermemeli, ondalık varsa virgül ile ayrılmalı, virgülden sonra en fazla iki hane olmalı.*"
+    """
+    <style>
+    .block-container {max-width: 780px; padding-top: 2.2rem;}
+    .portal-baslik {
+        display: flex; align-items: center; gap: 12px;
+        font-size: 2.15rem; font-weight: 800; color: #111; margin-bottom: 0.6rem;
+    }
+    .portal-aciklama {
+        font-size: 0.98rem; color: #333; line-height: 1.5; margin-bottom: 0.85rem;
+    }
+    .portal-not {
+        font-size: 0.88rem; font-style: italic; color: #444; margin-bottom: 1.1rem;
+    }
+    div[data-testid="stTextArea"] textarea {
+        background-color: #f4f4f4;
+        border: 1px solid #bdbdbd;
+        border-radius: 6px;
+        font-family: Consolas, "Courier New", monospace;
+        font-size: 0.95rem;
+        color: #333;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
-# ─── GİRİŞ & ALT KONTROL PANELİ ──────────────────────────────────────────────
+# ─── BAŞLIK VE AÇIKLAMA ──────────────────────────────────────────────────────
+st.markdown('<div class="portal-baslik">📄 Gecikme Zammı Rapor Portalı</div>', unsafe_allow_html=True)
+st.markdown(
+    '<div class="portal-aciklama">'
+    'Satır sınırı yoktur. Başlık satırı olmadan <strong>Tutar(*) / Vade Tarihi / Ödeme Tarihi</strong> '
+    'sütunlarını Excel\'den kopyalayıp aşağıdaki kutuya yapıştırın <strong>(Ctrl+V)</strong>. '
+    'Sonucu kopyalayıp aynı yere yapıştırabilirsiniz. GİB Sitesi çıktılarına <strong>İndir</strong> '
+    'butonu ile ulaşılabilir.'
+    '</div>',
+    unsafe_allow_html=True,
+)
+st.markdown(
+    '<div class="portal-not">'
+    '(*) Tutar verisi şu kurala uymazsa hata verecektir: Nokta içermemeli, ondalık varsa '
+    'virgül ile ayrılmalı, virgülden sonra en fazla iki hane olmalı.'
+    '</div>',
+    unsafe_allow_html=True,
+)
+
+# ─── YAPIŞTIRMA KUTUSU VE ANA BUTON ──────────────────────────────────────────
 fs = st.session_state.form_sayaci
+ornek_veri = "1500   01.01.2023 15.06.2023\n2300   15.03.2023 20.09.2023"
+
 metin_giris = st.text_area(
-    "Excel Verisi (Sekmeli / Ctrl+V)",
-    height=200,
-    placeholder="100,00\t01.01.2025\t05.01.2025\n500,00\t15.03.2024\t10.06.2024",
+    "Girdi Kutusu",
+    value=ornek_veri,
+    height=185,
+    label_visibility="collapsed",
     key=f"ta_mahsup_{fs}",
 )
 
-max_eksik = st.number_input(
-    "Maksimum Kabul Edilen Eksiklik (TL)",
-    min_value=0.0,
-    value=3.0,
-    step=0.5,
-    help="Tüm satırlar için ortak uygulanır.",
-    key=f"eksik_{fs}",
-)
+enter_tiklandi = st.button("↵ Enter (Veriyi Kontrol Ederek Hata Denetiminden Geçirir.)")
 
-b1, b2, b3 = st.columns([2, 1.5, 1])
-with b1:
-    enter_tiklandi = st.button("↵ Enter (Hata Denetimi)", use_container_width=True)
-with b2:
+# ─── ORTAK TOLERANS & İŞLEM BUTONLARI (ALT KISIM) ────────────────────────────
+alt1, alt2, alt3 = st.columns([2, 1.2, 1])
+with alt1:
+    max_eksik = st.number_input(
+        "Maksimum Kabul Edilen Eksiklik (TL)",
+        min_value=0.0,
+        value=3.0,
+        step=0.5,
+        help="Tüm satırlar için ortak uygulanır.",
+        key=f"eksik_{fs}",
+    )
+with alt2:
+    st.markdown("<div style='height: 1.75rem;'></div>", unsafe_allow_html=True)
     baslat_tiklandi = st.button("🚀 Başlat", type="primary", use_container_width=True)
-with b3:
+with alt3:
+    st.markdown("<div style='height: 1.75rem;'></div>", unsafe_allow_html=True)
     temizle_tiklandi = st.button("Temizle", use_container_width=True)
 
 # ─── TEMİZLE ──────────────────────────────────────────────────────────────────
@@ -323,7 +366,6 @@ if baslat_tiklandi:
         st.warning("⚠️ Lütfen en az bir satır veri yapıştırın.")
         st.stop()
 
-    # Kullanıcı Enter'a basmadan Başlat'a tıklarsa da önce doğrulayıp çalıştırır
     ok, hatalar, temiz_satirlar = dogrula_ve_onbellekle(metin_giris, max_eksik)
     if not ok:
         if hatalar and "Satır" in hatalar[0]:
@@ -471,8 +513,8 @@ if st.session_state.sonuc_listesi:
             }}.bind(this));
         " style="
             padding:8px 18px; font-size:14px; cursor:pointer;
-            border:1px solid #ccc; border-radius:6px;
-            background:#f0f2f6; color:#333;
+            border:1px solid #bdbdbd; border-radius:6px;
+            background:#f4f4f4; color:#333;
         ">Sonucu Kopyala</button>
         """,
         height=48,
@@ -480,7 +522,7 @@ if st.session_state.sonuc_listesi:
 
 if st.session_state.zip_bytes:
     st.download_button(
-        label="📦 İndir (ZIP)",
+        label="İndir",
         data=st.session_state.zip_bytes,
         file_name="mahsup_toplu_rapor.zip",
         mime="application/zip",
